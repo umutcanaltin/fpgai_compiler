@@ -1,44 +1,102 @@
-# FPGAI licensing strategy — decision for rights-holder review
+# FPGAI licence design — OMNeT++ academic-public model
 
-**Status:** Evaluation only (3 December 2026). The repository's **operative root `LICENSE` remains PolyForm Noncommercial 1.0.0**. This document and the proposed [FPGAI Academic Research and Noncommercial Source Licence 1.0](FPGAI_ACADEMIC_RESEARCH_NONCOMMERCIAL_LICENSE_1_0_DRAFT.md) **do not change existing permission**.
+**Status: proposal only, 3 December 2026.** The current repository `main`
+branch has an effective root [PolyForm Noncommercial License 1.0.0](../LICENSE)
+to the extent its licensors hold the rights. This review and the new
+[FPGAI Academic Public Research License 1.0 draft](FPGAI_ACADEMIC_RESEARCH_NONCOMMERCIAL_LICENSE_1_0_DRAFT.md)
+**do not replace or amend that licence**.
 
-## Goal
+## Reference model: OMNeT++ Academic Public License
 
-Allow independent non-commercial academic research, reproducibility,
-teaching and internal experimentation while requiring separately negotiated
-permission for companies to use the compiler for commercial R&D,
-engineering, consulting, hardware products and production deployment.
+Authoritative source: <https://omnetpp.org/intro/license>.
 
-## Three choices
+OMNeT++ uses an **academic-public plus separate commercial licensing**
+approach:
 
-| Model | Recognition | University/company-sponsored academic work | Public sharing / forks | Company product R&D |
-|---|---|---|---|---|
-| Current [PolyForm Noncommercial 1.0.0](../LICENSE) | Standardized, SPDX identifier | Expressly permits educational/public research organizations even when commercially funded | Allowed for noncommercial permitted purposes under official terms | Typically outside the grant, except applicable special permissions |
-| [PolyForm Strict 1.0.0](https://polyformproject.org/licenses/strict/1.0.0) | Standardized, SPDX identifier | Same broad educational/public-research organization exception | More restrictive: no general public source redistribution or modifications | Typically outside permitted grant |
-| [Proposed FPGAI research-only licence](FPGAI_ACADEMIC_RESEARCH_NONCOMMERCIAL_LICENSE_1_0_DRAFT.md) | Custom, unreviewed, no standard SPDX ID | Qualifies by the **actual project purpose**, not university status alone; customer-product work excluded | Only within identified research collaboration without separate permission | Explicitly excluded; separate written permission required |
+1. Academic and nonprofit research, teaching and personal nonprofit work
+   receive a free use grant.
+2. **For-profit organizations** must seek a commercial licence, including
+   when participating in government- or EU-funded research projects.
+3. Noncommercial recipients can copy, modify and **publicly redistribute**
+   the covered software and modified source, with attribution and
+   same-licence obligations.
+4. Distributing modified compiled software carries corresponding-source
+   obligations.
+5. The licence preserves a separate commercial licensing business.
 
-### Caveats
+The OMNeT++ licence introduction names Andras Varga as its author and
+says the licence text is in the public domain. The **model** is used
+here as an example; this FPGAI draft is written independently for the
+FPGAI code, generated hardware and research-specific needs. The OMNeT++
+page also states that the actual source distribution's licence file
+prevails if its text differs.
 
-- The custom draft is more restrictive, but is **less recognized, less interoperable and legally untested**. It may make paper replication, community contributions and public academic forks substantially harder. No bespoke licence should be described as 'PolyForm' or as OSI open source.
-- The current PolyForm licence **already granted permissions** for prior versions, to the extent issued by actual rightsholders. Changing a future release's terms does not automatically revoke those permissions or prevent someone from using an old noncommercial version.
-- Any restriction on generated FPGA artifacts must distinguish (a) the purpose for which the licensed compiler is run from (b) separately copyrighted/non-derivative output. A copyright licence does not automatically assert ownership in independent hardware designs.
-- This proposed model must not purport to license third-party AMD/Vivado tools, institutional IP, contributor code or model weights. Determine and verify the actual copyright holders.
-- The proposed wording needs professional review for termination, patent rights, commercial sponsorship ambiguity, disputes, user rights and governing law. A business/commercial license and commercial contact must be created separately.
-- A standard licence cannot simply be rewritten to impose more restrictions while retaining its name/SPDX identity. If the team prefers a familiar licence with broader academic reuse, keep the official PolyForm terms unchanged.
+## Proposed FPGAI structure
 
-## Before replacing `LICENSE`
+| Decision | Current PolyForm Noncommercial | Previous FPGAI custom draft | Revised OMNeT++-style FPGAI draft |
+|---|---|---|---|
+| Free university research | Yes | Yes, tied to noncommercial purpose | Yes, tied to noncommercial purpose |
+| Company participates in EU/publicly funded research | Broad institution exceptions may apply to universities; company use depends on exact conditions | Commercial product/customer-directed research excluded | **For-profit project participant must seek commercial permission** |
+| Academic public forks | Allowed within the standard terms | **Not generally allowed** | **Allowed** if noncommercial and under the same licence |
+| Modified source distribution | Allowed within PolyForm grant | Only to defined same-project team | **Permitted publicly**, with notices and licence reciprocity |
+| Redistributed compiled FPGAI compiler | Noncommercial distribution permitted per standard | Generally not publicly redistributed | Corresponding covered source must be available |
+| Independent compiler outputs | Determined by their content and copyright law | Explicitly not automatically owned | Explicitly not automatically owned; commercial usage of compiler still prohibited |
+| Recognition | Standard, SPDX-listed | Custom | **Custom**; OMNeT++ is inspiration, not a standardized FPGAI licence |
 
-1. Decide whether strict *research-only and no public forks* is the intended policy. Public availability alone does not require public redistribution rights.
-2. Consult relevant rights holders/institution, including any employer ownership or contributor agreements; obtain written authority for the **identified future release**.
-3. Review the draft with qualified software-licensing counsel, including what can legally be prohibited and what permission has already been granted under earlier versions.
-4. Inventory the exact code, docs and generated assets covered and remove unrelated institutional/commercial/third-party IP.
-5. Add accurate owner notices, approved licence name, effective date, scope, commercial contact and finalized terms.
-6. Only after approvals, replace root `LICENSE` on an authorized future release and update README, NOTICE, source archives and research-paper artifact statement consistently.
+## Deliberate departures from OMNeT++
 
-## Authoritative references
+- No automatic free evaluation grace period for for-profit engineering;
+  commercial evaluation requires separately approved written consent.
+- An FPGAI compilation output is **not automatically** copyright-derived
+  from the compiler merely because it was generated by it. If templates
+  or code are embedded, rights in that embedded protected material are
+  separately assessed.
+- Mere aggregation or interface-level interoperability does not
+  automatically make independent code subject to this source licence.
+- Source/compiled-distribution reciprocity applies to actual derivative
+  copies of covered Software, not automatically to independent research
+  papers, models, measurements or hardware designs.
+- This proposed version deliberately **does not claim ownership of
+  institutional, vendor, model or dataset rights**.
 
-- [Current official PolyForm Noncommercial 1.0.0 terms](https://polyformproject.org/licenses/noncommercial/1.0.0)
-- [PolyForm Strict 1.0.0 terms](https://polyformproject.org/licenses/strict/1.0.0)
-- [PolyForm license text repository](https://github.com/polyformproject/polyform-licenses)
-- [Current rights and permissions record](LICENSE_DECISION.md)
-- [Release and rights checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md)
+## Risks and required review
+
+**Custom licences are less recognizable than standardized licences.**
+The reciprocal public-forks model is more reproducibility-friendly than
+the previous team-only draft, but may be incompatible with third-party
+contributions and some research partners. It is not OSI-approved open
+source because of commercial-use restrictions.
+
+The draft requires legal review and verified permission of actual
+rightsholders. In particular, counsel should check: (a) academic work
+sponsored by commercial parties, (b) company research funded through
+EU/public programmes, (c) derivative/source obligations for HLS/RTL
+code and hardware artifacts, (d) patent rights, (e) compulsory rights,
+(f) termination and jurisdiction, (g) institutional, collaborator,
+employee and third-party ownership, and (h) the effect of already
+issued PolyForm licences.
+
+**Important:** The source has already been published under PolyForm
+Noncommercial. A new licence for a later version cannot retroactively
+withdraw valid rights to earlier versions.
+
+## Activation process
+
+1. Confirm that the OMNeT++-style dual academic/commercial approach is
+   preferred and that public academic forks are intended.
+2. Obtain relevant rights-holder and institutional approvals and an
+   accurate copyright inventory of the covered future release.
+3. Have software licensing counsel finalize a legally complete text
+   (including patents, enforcement and applicable law).
+4. Perform the existing Git-history, confidentiality, dependency,
+   packaging and generated-artifact release checks.
+5. Once approved, replace root `LICENSE` **only for the approved
+   future release** and update README, NOTICE, source archives and
+   paper statements. Keep prior rights and licence history visible.
+
+## Sources
+
+- [OMNeT++ Academic Public License](https://omnetpp.org/intro/license)
+- [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)
+- [FPGAI current licensing decision](LICENSE_DECISION.md)
+- [FPGAI release checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md)
