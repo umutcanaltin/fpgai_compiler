@@ -1,6 +1,6 @@
 # FPGAI licence design — OMNeT++ academic-public model
 
-**Status: historical licensing design review, 3 December 2026.** The repository owner has since adopted the project-specific [FPGAI Academic Public License 1.0](../LICENSE) on the default branch. The analysis below was written while [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) was still the root licence. It is now historical comparison only, not current licensing advice or an additional grant. See [licensing history](LICENSING_HISTORY.md) for prior valid PolyForm rights.
+**Status: historical licensing design review, 3 December 2026.** This analysis reflects an earlier proposal based on OMNeT++ and the then-current PolyForm terms. The owner later briefly adopted the custom [FPGAI Academic Public License 1.0](https://github.com/umutcanaltin/fpgai_compiler/blob/f355ea0193930faacaed790c9b33720e7ffe807f/LICENSE), then replaced it with [CC BY-NC 4.0](../LICENSE). **The former custom restrictions and same-licence source obligations are not part of CC BY-NC 4.0.** This is history, not current licensing advice or an additional licence. See [licensing history](LICENSING_HISTORY.md).
 
 ## Reference model: OMNeT++ Academic Public License
 
