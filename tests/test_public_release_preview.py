@@ -11,6 +11,8 @@ from scripts import prepare_public_preview as sut
 def test_source_preview_excludes_internal_notes_native_workflows_and_assets():
     permitted=(
         "README.md",
+        "LICENSE",
+        "NOTICE.md",
         "CONTRIBUTING.md",
         "docs/USING_FPGAI.md",
         "examples/make_toy_onnx.py",
@@ -84,6 +86,8 @@ def test_create_only_preview_copies_only_public_compiler_files(tmp_path,monkeypa
     result=sut.stage(root,dest,report)
     assert result["ready_to_publish"] is False
     assert (dest/"README.md").is_file()
+    assert (dest/"LICENSE").is_file()
+    assert (dest/"NOTICE.md").is_file()
     assert (dest/"examples/NETWORK_GALLERY.md").is_file()
     assert (dest/"examples/make_neural_network_onnx.py").is_file()
     assert (dest/"examples/compile_neural_network.py").is_file()

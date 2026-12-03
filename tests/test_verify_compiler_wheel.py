@@ -11,7 +11,7 @@ from scripts import verify_compiler_wheel as gate
 
 
 def _wheel(path: Path, *, omitted=(), extra=None, notice=None,
-           metadata_addendum=""):
+           license=None, metadata_addendum=""):
     modules = sorted(gate.REQUIRED_MODULES)
     with ZipFile(path, "w") as z:
         for module in modules:
@@ -21,6 +21,8 @@ def _wheel(path: Path, *, omitted=(), extra=None, notice=None,
         z.writestr(root + "/METADATA",
                    "Metadata-Version: 2.4\nName: fpgai-research\nVersion: 0.3.0.dev0\n"
                    + ("License-File: NOTICE.md\n" if notice is not None else "")
+                   + ("License-File: LICENSE\nLicense-Expression: CC-BY-NC-4.0\n"
+                      if license is not None else "")
                    + metadata_addendum)
         z.writestr(root + "/WHEEL",
                    "Wheel-Version: 1.0\nGenerator: synthetic\nRoot-Is-Purelib: true\n"
@@ -30,6 +32,8 @@ def _wheel(path: Path, *, omitted=(), extra=None, notice=None,
         z.writestr(root + "/RECORD", "synthetic test\n")
         if notice is not None:
             z.writestr(root + "/licenses/NOTICE.md", notice)
+        if license is not None:
+            z.writestr(root + "/licenses/LICENSE", license)
         if extra is not None:
             z.writestr(extra, "private payload")
     return path
@@ -157,7 +161,7 @@ def test_staged_notice_requires_allowlisted_original_path(tmp_path):
 def test_only_exact_approved_notice_location_is_accepted(tmp_path, extra):
     wheel = _wheel(tmp_path / "fpgai_research-0.3.0.dev0-py3-none-any.whl",
                    notice=b"approved", extra=extra)
-    with pytest.raises(ValueError, match="Unexpected wheel metadata"):
+    with pytest.raises(ValueError, match="Unexpected wheel metadata|Unattested"):
         gate.inspect_wheel(wheel, _selected() | {"NOTICE.md"},
                            expected_notice=b"approved")
 
@@ -172,3 +176,62 @@ def test_wheel_rejects_unknown_licensing_metadata(tmp_path, metadata_addendum):
     with pytest.raises(ValueError, match="License-File|License-Expression"):
         gate.inspect_wheel(wheel, _selected() | {"NOTICE.md"},
                            expected_notice=b"staged")
+
+
+def test_cc_by_nc_wheel_contains_exact_attested_license_and_notice(tmp_path):
+    license_text = b"CC BY-NC 4.0 synthetic legal text\n"
+    notice = b"Notices for synthetic source\n"
+    wheel = _wheel(tmp_path / "fpgai_research-0.3.0.dev0-py3-none-any.whl",
+                   notice=notice, license=license_text)
+    receipt = gate.inspect_wheel(
+        wheel, _selected() | {"NOTICE.md", "LICENSE"},
+        expected_notice=notice, expected_license=license_text)
+    assert receipt["wheel_license_matches_stage"] is True
+    assert receipt["wheel_license_expression"] == "CC-BY-NC-4.0"
+    assert receipt["staged_license_sha256"]
+
+
+def test_cc_by_nc_license_unattested_or_mismatched_fails(tmp_path):
+    wheel = _wheel(tmp_path / "fpgai_research-0.3.0.dev0-py3-none-any.whl",
+                   notice=b"staged notice", license=b"original")
+    selected = _selected() | {"NOTICE.md", "LICENSE"}
+    with pytest.raises(ValueError, match="Unattested LICENSE"):
+        gate.inspect_wheel(wheel, selected, expected_notice=b"staged notice")
+    with pytest.raises(ValueError, match="LICENSE differs from staged"):
+        gate.inspect_wheel(
+            wheel, selected, expected_notice=b"staged notice",
+            expected_license=b"tampered")
+
+
+def test_cc_by_nc_staged_license_must_be_present_and_allowlisted(tmp_path):
+    wheel = _wheel(tmp_path / "fpgai_research-0.3.0.dev0-py3-none-any.whl",
+                   notice=b"staged")
+    selected = _selected() | {"NOTICE.md", "LICENSE"}
+    with pytest.raises(ValueError, match="missing staged LICENSE"):
+        gate.inspect_wheel(
+            wheel, selected, expected_notice=b"staged",
+            expected_license=b"license expected")
+    full = _wheel(tmp_path / "fpgai_research-0.3.0.dev0-full.whl",
+                  notice=b"staged", license=b"licensed")
+    with pytest.raises(ValueError, match="LICENSE not present in staged source allowlist"):
+        gate.inspect_wheel(
+            full, _selected() | {"NOTICE.md"},
+            expected_notice=b"staged", expected_license=b"licensed")
+
+
+def test_cc_by_nc_rejects_wrong_spdx_expression(tmp_path):
+    wheel = _wheel(tmp_path / "fpgai_research-0.3.0.dev0-py3-none-any.whl",
+                   notice=b"staged", license=b"licensed",
+                   metadata_addendum="License-Expression: MIT\n")
+    with pytest.raises(ValueError, match="Incorrect wheel License-Expression"):
+        gate.inspect_wheel(
+            wheel, _selected() | {"NOTICE.md", "LICENSE"},
+            expected_notice=b"staged", expected_license=b"licensed")
+
+
+def test_current_pep639_metadata_and_root_license_are_consistent():
+    project = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
+    license = (Path(__file__).resolve().parents[1] / "LICENSE").read_text()
+    assert 'license = "CC-BY-NC-4.0"' in project
+    assert 'license-files = ["LICENSE", "NOTICE.md"]' in project
+    assert "Creative Commons Attribution-NonCommercial 4.0 International" in license

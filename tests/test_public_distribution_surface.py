@@ -16,6 +16,8 @@ ROOT=Path(__file__).resolve().parents[1]
 def test_curated_sdist_deliberately_omits_historical_research_tree():
     text=(ROOT/"MANIFEST.in").read_text(encoding="utf-8")
     assert "recursive-include examples *.py *.json *.md" in text
+    assert "include LICENSE" in text
+    assert "include NOTICE.md" in text
     for line in ("prune paper","prune rl_environment","prune tests",
                  "prune docs/maintainers","prune build","prune dist"):
         assert line in text

@@ -1,4 +1,4 @@
-"""Opt-in build-and-inspect gate for an UNLICENSED compiler-preview wheel.
+"""Opt-in build-and-inspect gate for a nonpublishable compiler-preview wheel.
 
 Requires an existing staged preview, isolated source-install smoke and curated
 source-preview test receipt. Planning is read-only. --execute builds a wheel
@@ -88,12 +88,13 @@ def plan(workspace: str | Path, output: str | Path) -> dict:
 def inspect_wheel(
     wheel: Path, selected_source_paths: set[str], *,
     expected_notice: bytes | None = None,
+    expected_license: bytes | None = None,
 ) -> dict:
-    """Check exact curated wheel files; NOTICE is metadata, NOT a license grant.
+    """Verify staged source, license/notice bytes and exact PEP 639 metadata.
 
-    When a staged NOTICE is supplied (production path), require an exact
-    byte-for-byte copy at PEP 639's only approved metadata location. Synthetic
-    fixtures without a NOTICE remain supported in the source-only unit tests.
+    The real wheel build must contain the staged CC BY-NC 4.0 LICENSE and
+    NOTICE. Legacy synthetic fixtures may omit both; license-bearing wheels
+    without source attestation or with an unexpected SPDX expression fail.
     """
     if wheel.is_symlink() or not wheel.is_file() or wheel.suffix != ".whl":
         raise ValueError("Actual wheel archive required")
@@ -132,6 +133,16 @@ def inspect_wheel(
                 raise ValueError("Wheel NOTICE.md differs from staged source")
         elif notice_member in names:
             raise ValueError("Unattested NOTICE.md in wheel")
+        license_member = dist[0] + "/licenses/LICENSE"
+        if expected_license is not None:
+            if "LICENSE" not in selected_source_paths:
+                raise ValueError("LICENSE not present in staged source allowlist")
+            if license_member not in names:
+                raise ValueError("Wheel missing staged LICENSE")
+            if archive.read(license_member) != expected_license:
+                raise ValueError("Wheel LICENSE differs from staged source")
+        elif license_member in names:
+            raise ValueError("Unattested LICENSE in wheel")
         module_names = set()
         for info in entries:
             name = info.filename
@@ -153,6 +164,9 @@ def inspect_wheel(
                 if metadata_rel == "licenses/NOTICE.md":
                     if expected_notice is None:
                         raise ValueError("Unattested wheel notice")
+                elif metadata_rel == "licenses/LICENSE":
+                    if expected_license is None:
+                        raise ValueError("Unattested wheel license")
                 elif metadata_rel not in allowed_meta:
                     raise ValueError("Unexpected wheel metadata: " + name)
             else:
@@ -167,15 +181,21 @@ def inspect_wheel(
         if meta.get("Name", "").replace("_", "-").lower() != "fpgai-research":
             raise ValueError("Wrong wheel distribution identity")
         listed_license_files = meta.get_all("License-File", [])
-        if listed_license_files and listed_license_files != ["NOTICE.md"]:
-            raise ValueError("Unreviewed wheel License-File metadata")
-        # NOTICE is a restriction statement, not an operative LICENSE.
-        # Do not accept a newly declared distribution license through this
-        # maintainer-only source preview gate.
-        if meta.get("License-Expression"):
+        expected_files = set()
+        if expected_notice is not None:
+            expected_files.add("NOTICE.md")
+        if expected_license is not None:
+            expected_files.add("LICENSE")
+        if (len(listed_license_files) != len(set(listed_license_files))
+                or set(listed_license_files) != expected_files):
+            raise ValueError("Unexpected wheel License-File metadata")
+        expressions = meta.get_all("License-Expression", [])
+        if expected_license is not None:
+            if expressions != ["CC-BY-NC-4.0"]:
+                raise ValueError("Incorrect wheel License-Expression metadata")
+        elif expressions:
             raise ValueError("Unapproved wheel License-Expression metadata")
-        if expected_notice is not None and listed_license_files != ["NOTICE.md"]:
-            raise ValueError("Wheel NOTICE.md not declared by License-File metadata")
+        expression = expressions[0] if expressions else None
         if "fpgai-research" not in archive.read(
                 dist[0] + "/entry_points.txt").decode():
             raise ValueError("Missing public compiler CLI entry point")
@@ -192,6 +212,12 @@ def inspect_wheel(
             ),
             "wheel_notice_matches_stage": expected_notice is not None,
             "wheel_notice_is_operative_license": False,
+            "staged_license_sha256": (
+                sha256(expected_license).hexdigest()
+                if expected_license is not None else None
+            ),
+            "wheel_license_matches_stage": expected_license is not None,
+            "wheel_license_expression": expression,
             "package_name": meta["Name"],
         }
 
@@ -237,11 +263,15 @@ def execute(workspace: str | Path, output: str | Path) -> dict:
     manifest = json.loads(
         (preview / "PREVIEW_NOT_FOR_PUBLICATION.json").read_text())
     notice = preview / "NOTICE.md"
+    license_path = preview / "LICENSE"
     if notice.is_symlink() or not notice.is_file():
         raise ValueError("Staged NOTICE.md missing or unsafe")
+    if license_path.is_symlink() or not license_path.is_file():
+        raise ValueError("Staged LICENSE missing or unsafe")
     wheel_receipt = inspect_wheel(
         wheels[0], set(manifest["selected_paths"]),
         expected_notice=notice.read_bytes(),
+        expected_license=license_path.read_bytes(),
     )
 
     env_root = destination / "clean_venv"
