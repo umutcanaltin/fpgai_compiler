@@ -189,12 +189,13 @@ def inspect_wheel(
         if (len(listed_license_files) != len(set(listed_license_files))
                 or set(listed_license_files) != expected_files):
             raise ValueError("Unexpected wheel License-File metadata")
-        expression = meta.get("License-Expression")
+        expressions = meta.get_all("License-Expression", [])
         if expected_license is not None:
-            if expression != "CC-BY-NC-4.0":
+            if expressions != ["CC-BY-NC-4.0"]:
                 raise ValueError("Incorrect wheel License-Expression metadata")
-        elif expression:
+        elif expressions:
             raise ValueError("Unapproved wheel License-Expression metadata")
+        expression = expressions[0] if expressions else None
         if "fpgai-research" not in archive.read(
                 dist[0] + "/entry_points.txt").decode():
             raise ValueError("Missing public compiler CLI entry point")
