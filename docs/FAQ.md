@@ -45,7 +45,7 @@ The current compiler only produces HLS C++ and research out-of-context implement
 
 ### What permissions apply to the source?
 
-The current source is covered, to the extent the licensors hold the relevant rights, by the [FPGAI Academic Public License 1.0](../LICENSE). Independent academic/noncommercial research, source modification and same-licence academic redistribution are permitted; for-profit company R&D and other commercial activity require separate permission, including participation by companies in publicly funded research projects. The licence is **not OSI-approved open source**. Earlier valid PolyForm rights are preserved. See [Licensing and permissions](LICENSE_DECISION.md) and [licence history](LICENSING_HISTORY.md).
+The current source is offered under [CC BY-NC 4.0](../LICENSE), to the extent its licensors have the relevant copyrights. The terms permit noncommercial sharing and adaptations with attribution; commercial uses requiring copyright permission require separate authorization. CC BY-NC is **not a software-specific or OSI-approved open-source licence**; it imposes neither a source-code redistribution requirement nor ShareAlike and does not grant patent rights. Creative Commons recommends against using it for software. Earlier valid PolyForm and FPGAI APL grants are documented in [licensing history](LICENSING_HISTORY.md). See [permissions](LICENSE_DECISION.md).
 
 ### Can I contribute a new operator?
 
