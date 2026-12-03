@@ -1,5 +1,7 @@
 # FPGAI Academic Public Research License 1.0 — proposed terms
 
+> **HISTORICAL DESIGN DRAFT — SUPERSEDED BY THE ROOT LICENSE.** On 3 December 2026, the repository owner requested publication of a final FPGAI Academic Public License 1.0 at [`../LICENSE`](../LICENSE). The draft text below was used to develop that final version, but is **not the operative wording**. Refer to the actual root `LICENSE` at the revision you use, and consult [licensing history](LICENSING_HISTORY.md) about earlier PolyForm copies.
+
 > **DRAFT — NOT AN OPERATIVE SOFTWARE LICENSE.**
 >
 > Prepared for legal, institutional and copyright-holder review. These are
