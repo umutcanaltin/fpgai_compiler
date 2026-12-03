@@ -1,9 +1,9 @@
 > **6 November 2026 cleanup checkpoint:** The active first-paper research branch now protects future local evidence with `.gitignore`, provides issue/PR templates without Actions, and includes linked public user guidance in a curated preview. The original C1/C2 author-run source reports remain local, immutable and SHA-pinned. **No source license, institutional approval, full-history security scan or completed clean-room release test is asserted.** A compiler-only `sdist` intentionally excludes `paper/` experiment notebooks; a peer-reviewed research artifact will need an independently rights-approved, reproducible source/protocol release rather than merely copying the ordinary Python package. The current GitHub repository is already publicly viewable, which is not permission for redistribution or proof that Git history is clean.
 # Source-distribution readiness checklist
 
-> **3 December 2026 licensing update:** The repository owner has published the standard [PolyForm Noncommercial License 1.0.0](../LICENSE) on `main`. This does not certify that all institutional, contributor or third-party rights have been cleared. The 6 November checkpoint below is a historical record. The original clean-room distribution, history and rights approval gates remain open.
+> **3 December 2026 licensing update:** The repository owner has replaced the earlier PolyForm licence with the custom [FPGAI Academic Public License 1.0](../LICENSE) for the updated source, preserving [historical PolyForm grants](LICENSING_HISTORY.md). This does not certify institutional, contributor or third-party ownership or approval. The 6 November checkpoint below is a historical record. The original clean-room distribution, history and rights approval gates remain open.
 
-The repository now includes a root standard noncommercial `LICENSE` file, but publishing it does not prove ownership of or authority to license every file. A separately vetted source/research artifact still requires institutional, contributor and third-party rights review. This checklist does not grant permissions.
+The repository now includes the custom FPGAI Academic Public License 1.0 in the root `LICENSE` file, but publishing it does not prove ownership of or authority to license every file. A separately vetted source/research artifact still requires institutional, contributor and third-party rights review. This checklist does not grant permissions.
 
 ## Release-critical gates (currently unresolved)
 
@@ -11,7 +11,7 @@ The repository now includes a root standard noncommercial `LICENSE` file, but pu
       approval for all code, data, generated hardware source and paper-related
       material. Explicitly separate the independent academic compiler from
       any proprietary commercial Morfics or third-party materials.
-- [ ] Confirm and document all necessary rights-holder approval for the adopted [PolyForm Noncommercial terms](../LICENSE), the exact licensed source collection, and any required remediation or separate institutional/contributor terms. The [historical academic distribution option](ACADEMIC_RESEARCH_LICENSE_PROPOSAL.md) is not an additional licence. Noncommercial field-of-use restrictions are not OSI open source.
+- [ ] Confirm and document all necessary rights-holder approval for the adopted [FPGAI Academic Public License](../LICENSE), the exact licensed source collection, and any required remediation or separate institutional/contributor terms. The [historical academic distribution option](ACADEMIC_RESEARCH_LICENSE_PROPOSAL.md) is not an additional licence. Noncommercial field-of-use restrictions are not OSI open source.
 - [ ] Scan **full Git history, branches and tags**, not just working tree,
       for API keys, passwords, personal data, university NDA material,
       unpublished weights, student contributions, proprietary IP and
@@ -66,4 +66,4 @@ resolved third-party attribution, full passing source tests, truthful
 research limitations, private experimental data excluded from repository
 and archives, and the owner's explicit publication authorization.
 
-**Current licensing status (3 December 2026):** The owner has published PolyForm Noncommercial 1.0.0 as a root `LICENSE`. Rights-holder approval, full-history review and independently approved research-source distribution are **not verified**.
+**Current licensing status (3 December 2026):** The owner has replaced PolyForm with the project-specific FPGAI Academic Public License 1.0 as the root `LICENSE`; prior valid PolyForm rights remain documented. Rights-holder approval, full-history review and independently approved research-source distribution are **not verified**.
