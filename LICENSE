@@ -1,118 +1,254 @@
-# PolyForm Noncommercial License 1.0.0
+FPGAI ACADEMIC PUBLIC LICENSE
+Version 1.0 — 3 December 2026
 
-<https://polyformproject.org/licenses/noncommercial/1.0.0>
+Copyright in FPGAI Compiler is held by its respective copyright holders.
+This license applies to copyrightable material that those rights holders
+have made available under these terms. It does not purport to license
+material owned by anyone without authority to grant rights in it.
 
-## Acceptance
+PREAMBLE
 
-In order to get any license under these terms, you must agree
-to them as both strict obligations and conditions to all
-your licenses.
-## Copyright License
+FPGAI Compiler is made available for academic teaching, independent
+research, reproducibility, education and other noncommercial work.
+Researchers may inspect, run, modify and share the licensed software,
+including public academic forks, subject to the conditions below.
+Commercial use requires a separate license from the relevant rights holders.
 
-The licensor grants you a copyright license for the
-software to do everything you might do with the software
-that would otherwise infringe the licensor's copyright
-in it for any permitted purpose.  However, you may
-only distribute the software according to [Distribution
-License](#distribution-license) and make changes or new works
-based on the software according to [Changes and New Works
-License](#changes-and-new-works-license).
-## Distribution License
+This is a noncommercial, source-available academic software license.
+It is NOT an Open Source Initiative-approved open-source license.
+It is inspired by the academic/commercial dual-licensing model used by
+OMNeT++; it is a separate license for FPGAI.
 
-The licensor grants you an additional copyright license
-to distribute copies of the software.  Your license
-to distribute covers distributing the software with
-changes and new works permitted by [Changes and New Works
-License](#changes-and-new-works-license).
-## Notices
+TERMS AND CONDITIONS
 
-You must ensure that anyone who gets a copy of any part of
-the software from you also gets a copy of these terms or the
-URL for them above, as well as copies of any plain-text lines
-beginning with `Required Notice:` that the licensor provided
-with the software.  For example:
+1. DEFINITIONS
 
-> Required Notice: Copyright Yoyodyne, Inc. (http://example.com)
-## Changes and New Works License
+1.1. "Software" means the FPGAI Compiler source code and accompanying
+documentation distributed with this license to the extent that the
+relevant copyright holder has authority to offer them under these terms.
 
-The licensor grants you an additional copyright license to
-make changes and new works based on the software for any
-permitted purpose.
+1.2. "Licensor" means the copyright holder or other party with authority
+to license the specific Software in question.
 
-## Patent License
+1.3. "You" means an individual or legal entity exercising rights granted
+under this license.
 
-The licensor grants you a patent license for the software that
-covers patent claims the licensor can license, or becomes able
-to license, that you would infringe by using the software.
+1.4. "Modified Software" means a work that contains all or a
+copyright-protected part of the Software, whether unchanged, modified,
+adapted or translated. Mere interoperability, use of public interfaces,
+or aggregation alongside the Software does not by itself make an
+independent work Modified Software.
 
-## Noncommercial Purposes
+1.5. "Noncommercial Academic Use" means independently conducted
+research, education, teaching, coursework, reproducibility,
+benchmarking, personal experimentation or scientific study whose
+purpose is not to develop or enhance a commercial product or service,
+perform customer-directed product development, deliver commercial
+consulting or engineering, or operate a production service.
 
-Any noncommercial purpose is a permitted purpose.
-## Personal Uses
+1.6. "Commercial Use" means any use outside Noncommercial Academic Use,
+including the uses listed in Section 3.
 
-Personal use for research, experiment, and testing for
-the benefit of public knowledge, personal study, private
-entertainment, hobby projects, amateur pursuits, or religious
-observance, without any anticipated commercial application,
-is use for a permitted purpose.
-## Noncommercial Organizations
+1.7. "Corresponding Source" means the preferred form of the covered
+Software or Modified Software for making modifications to it, including
+the covered source files and the build and interface materials
+reasonably necessary to rebuild the distributed covered executable.
 
-Use by any charitable organization, educational institution,
-public research organization, public safety or health
-organization, environmental protection organization,
-or government institution is use for a permitted purpose
-regardless of the source of funding or obligations resulting
-from the funding.
+2. NONCOMMERCIAL ACADEMIC LICENSE
 
-## Fair Use
+2.1. Subject to this license, each Licensor grants You a worldwide,
+nonexclusive, royalty-free permission under its copyright in the
+Software, solely for Noncommercial Academic Use, to:
+(a) obtain, copy, inspect, install, execute and test the Software;
+(b) modify it and create Modified Software;
+(c) reproduce and distribute the Software and Modified Software,
+including through public noncommercial academic repositories, in
+accordance with Sections 4 and 5; and
+(d) conduct experiments, prepare scholarly publications and publish
+independently authored research findings.
 
-You may have "fair use" rights for the software under the
-law. These terms do not limit them.
-## No Other Rights
+2.2. This permission covers research and teaching by students, staff
+and researchers at universities and nonprofit research institutions
+when the actual activity is Noncommercial Academic Use. Ordinary
+salaries, scholarships and general academic funding do not alone
+make genuinely independent academic research a Commercial Use.
 
-These terms do not allow you to sublicense or transfer any of
-your licenses to anyone else, or prevent the licensor from
-granting licenses to anyone else.  These terms do not imply
-any other licenses.
-## Patent Defense
+2.3. A university affiliation or academic publication does not turn a
+commercial customer deliverable, proprietary product-development
+project or paid commercial engineering task into Noncommercial
+Academic Use. Applicable statutory exceptions are unaffected.
 
-If you make any written claim that the software infringes or
-contributes to infringement of any patent, your patent license
-for the software granted under these terms ends immediately. If
-your company makes such a claim, your patent license ends
-immediately for work on behalf of your company.
-## Violations
+2.4. To the extent a Licensor owns patent claims necessarily infringed
+by exercising the copyright permissions granted in Section 2.1, that
+Licensor grants You a nonexclusive, royalty-free patent license for
+those same Noncommercial Academic Uses only. No commercial patent
+license, trademark license or right of endorsement is granted.
 
-The first time you are notified in writing that you have
-violated any of these terms, or done anything with the software
-not covered by your licenses, your licenses can nonetheless
-continue if you come into full compliance with these terms,
-and take practical steps to correct past violations, within
-32 days of receiving notice.  Otherwise, all your licenses
-end immediately.
-## No Liability
+3. COMMERCIAL USE REQUIRES SEPARATE PERMISSION
 
-***As far as the law allows, the software comes as is, without
-any warranty or condition, and the licensor will not be liable
-to you for any damages arising out of these terms or the use
-or nature of the software, under any kind of legal claim.***
-## Definitions
+3.1. You must obtain a separate written commercial license from the
+relevant Licensors before using the Software for a Commercial Use.
+This includes, without limitation:
+(a) developing, validating, optimizing, manufacturing, deploying or
+supporting commercial software, hardware, chips, FPGA/CPU/GPU/NPU
+systems, compilers, SDKs or toolchains using the Software;
+(b) paid consulting, contracted engineering, confidential customer
+deliverables or commercial hosted compilation/services;
+(c) integration into a commercial product, production workflow or
+service offered to third parties; and
+(d) a for-profit company's use of the Software in its organizational
+research or development, including when that company participates in
+government-funded, EU-funded or other publicly funded research.
 
-The **licensor** is the individual or entity offering these
-terms, and the **software** is the software the licensor makes
-available under these terms.
+3.2. Use by a university or nonprofit institution under a contract
+whose purpose is a proprietary commercial deliverable or product
+development is not permitted merely because an academic institution
+performs the work. Funding alone is not conclusive; the actual purpose,
+contractual obligations and use must qualify under Section 1.5.
 
-**You** refers to the individual or entity agreeing to these
-terms.
-**Your company** is any legal entity, sole proprietorship,
-or other kind of organization that you work for, plus all
-organizations that have control over, are under the control of,
-or are under common control with that organization.  **Control**
-means ownership of substantially all the assets of an entity,
-or the power to direct its management and policies by vote,
-contract, or otherwise.  Control can be direct or indirect.
-**Your licenses** are all the licenses granted to you for the
-software under these terms.
+3.3. Personal academic use by an individual who happens to be employed
+by a company can qualify only if it is genuinely independent from the
+employer's commercial activities, does not use or deliver the
+Software for the employer's benefit, and otherwise meets Section 1.5.
 
-**Use** means anything you do with the software requiring one
-of your licenses.
+3.4. No automatic commercial trial, evaluation or deployment right is
+granted. Licensors may separately authorize commercial evaluation or
+commercial use on terms they choose.
+
+4. SOURCE REDISTRIBUTION AND MODIFICATIONS
+
+4.1. You may distribute complete or partial copies of the Software,
+or Modified Software, for Noncommercial Academic Use only if You:
+(a) provide a copy of this entire license with the distributed work;
+(b) retain original copyright, attribution, license and warranty notices;
+(c) clearly identify material changes and their dates;
+(d) offer the covered Software and Modified Software under this same
+license, without an additional software license fee; and
+(e) impose no additional license restrictions on the covered Software
+that conflict with recipients' permissions under these terms.
+
+4.2. Each recipient obtains its permissions directly from the
+Licensors, subject to these terms. You may not sublicense the Software
+or grant rights You do not possess.
+
+4.3. The same-license requirement applies to a distribution containing
+copyright-protected material from the Software that legally forms
+Modified Software. It does not automatically cover separate,
+independently authored works merely because they communicate through
+an interface or are distributed alongside it.
+
+4.4. Public academic forks and noncommercial community contributions
+are allowed subject to these conditions. Public availability of a
+fork does not authorize commercial use.
+
+5. EXECUTABLE DISTRIBUTION AND SOURCE ACCESS
+
+5.1. If You distribute object code, executable code or another
+compiled form containing the Software or Modified Software for
+Noncommercial Academic Use, You must also make the Corresponding
+Source available to recipients without a source license fee under
+this same license.
+
+5.2. The Corresponding Source must accompany the distribution or be
+accessible through a stable, clearly identified public location
+while the executable distribution remains offered.
+
+5.3. These requirements do not grant rights to publish proprietary
+vendor tools, separately licensed third-party components or other
+material whose distribution You are not authorized to permit.
+If necessary rights cannot be obtained, You must not distribute
+a combined work that would violate this license or other applicable
+licenses.
+
+6. RESEARCH RESULTS AND GENERATED HARDWARE ARTIFACTS
+
+6.1. Using the Software to perform commercial design, optimization,
+compilation or engineering remains Commercial Use even where the
+resulting output is not itself a derivative of the Software.
+
+6.2. An independently authored model, scientific paper, benchmark,
+measurement, hardware design, HLS/RTL module, FPGA bitstream or other
+output is not automatically Modified Software merely because it was
+produced with the compiler. If an output incorporates protected FPGAI
+source code, templates or other copyrighted material, the actual
+rights in that incorporated material and this license still apply.
+
+6.3. This license does not convey rights to AMD/Xilinx Vitis, Vivado,
+vendor intellectual property, third-party libraries, datasets,
+research models, model weights or other material outside the
+Licensors' authority. Applicable third-party licenses and
+institutional agreements remain in force.
+
+7. ATTRIBUTION AND SCIENTIFIC REPORTING
+
+7.1. Copies and modifications must preserve legally required
+copyright and attribution notices. Scientific publications should
+cite the actual FPGAI release and associated paper as appropriate
+to accepted scholarly practice.
+
+7.2. This license does not require the publication of independently
+owned research data or give the Licensors control over research
+conclusions. Users remain responsible for accurate reporting of
+source tests, numerical simulation, HLS estimates, routed results
+and measurements on physical hardware.
+
+8. RESERVED RIGHTS AND COMMERCIAL DUAL LICENSING
+
+8.1. Rights not expressly granted remain reserved. No transfer of
+copyright or ownership occurs. Licensors may offer separate
+commercial licenses for their respective rights.
+
+8.2. No recipient is entitled to a commercial license, a specified
+price, updates, maintenance, support or a certification of
+hardware fitness.
+
+9. COMPLIANCE AND TERMINATION
+
+9.1. The rights granted here are conditional on compliance. A
+material violation ends the violating recipient's permissions
+unless the recipient, after its first written notice identifying
+the violation, ceases the violation and takes reasonable steps to
+remedy its effects within 30 days of receiving notice.
+
+9.2. Following termination, You must stop using, copying and
+distributing the affected Software except as otherwise permitted
+by law or a separate valid license. Rights validly received by
+compliant downstream recipients are not automatically terminated
+by Your violation.
+
+9.3. Nothing in these terms limits fair use, quotation, research
+exceptions, statutory reverse-engineering rights or other
+permissions that applicable law grants independently of a license.
+
+10. DISCLAIMER AND LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS
+PROVIDED "AS IS", WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE, NON-INFRINGEMENT OR HARDWARE PERFORMANCE. EACH USER
+ASSUMES THE RISKS OF USE, VERIFICATION AND DEPLOYMENT.
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, NO LICENSOR OR
+PERMITTED REDISTRIBUTOR WILL BE LIABLE FOR INDIRECT, INCIDENTAL,
+SPECIAL, CONSEQUENTIAL OR EXEMPLARY DAMAGES ARISING FROM USE OF
+OR INABILITY TO USE THE SOFTWARE. NOTHING IN THIS SECTION EXCLUDES
+LIABILITY THAT APPLICABLE LAW PROHIBITS EXCLUDING.
+
+11. OTHER AGREEMENTS, EARLIER VERSIONS AND SEVERABILITY
+
+11.1. This license does not override third-party or institutional
+rights that a Licensor cannot grant. If You cannot comply with
+both this license and another applicable legal obligation, You
+must refrain from the affected distribution or use.
+
+11.2. Earlier FPGAI versions made available under PolyForm
+Noncommercial License 1.0.0 may continue to be used under that
+license by recipients who validly obtained the relevant rights.
+Publishing this license for a later version does not retroactively
+revoke earlier valid grants.
+
+11.3. If any provision is unenforceable under applicable law, it
+shall be limited to the minimum extent necessary, leaving other
+provisions effective to the extent the law permits.
+
+END OF FPGAI ACADEMIC PUBLIC LICENSE VERSION 1.0
