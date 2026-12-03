@@ -7,7 +7,7 @@ For this reason, separately licensed distribution uses a two-stage process:
 1. **Prepare and review a clean-room source preview** assembled only from an explicit allowlist of files.
 2. **After author/IP/license/history approval**, decide separately how and where to publish. No tool in this repository makes that decision or changes GitHub visibility.
 
-The repository does not currently publish an operative source-code license. A source preview supports technical and rights review; it is not an authorization to redistribute code. See [Licensing](LICENSE_DECISION.md).
+The repository now includes [PolyForm Noncommercial License 1.0.0](../LICENSE), but the existence of that file alone does not establish rights for every historical source artifact. A separately curated source preview supports technical and rights review; it is **not** evidence that all materials may be redistributed or that scientific results were reproduced. See [Licensing](LICENSE_DECISION.md).
 
 ## Read-only plan
 
@@ -135,7 +135,7 @@ python -m scripts.verify_compiler_wheel \
   --output build/public_compiler_wheel_smoke_20261110_01 --execute
 ```
 
-`--execute` may download Python build requirements/dependencies. It builds an unlicensed **local test artifact only**; no PyPI/GitHub upload, native FPGA tool, external competitor or original research run. The target output must not exist. A failing module-inclusion check should lead to a packaging fix, not relaxation of the audit. The code and tests above **have not yet been author-executed**.
+`--execute` may download Python build requirements/dependencies. It builds a nonpublishable **local test artifact only**; no PyPI/GitHub upload, native FPGA tool, external competitor or original research run. The target output must not exist. A failing module-inclusion check should lead to a packaging fix, not relaxation of the audit. The code and tests above **have not yet been author-executed**.
 
 No wheel passing status, public redistribution right, timing closure or board-performance claim is implied by the previously passing source-preview tests.
 
