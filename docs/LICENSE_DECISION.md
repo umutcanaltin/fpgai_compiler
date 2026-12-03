@@ -12,4 +12,6 @@ A definitive license, if adopted, must be approved by the relevant rights holder
 
 A [historical academic distribution option](ACADEMIC_RESEARCH_LICENSE_PROPOSAL.md) is retained for review and does not constitute a licensing decision or an effective permission grant.
 
+**Proposed standard licence (not yet effective):** [PolyForm Noncommercial License 1.0.0](ACADEMIC_RESEARCH_LICENSE_REVIEW_DRAFT.md). This published proposal is for rightsholder, institutional and legal review only. No rights or commercial-use restrictions are granted under PolyForm until an approved operative release is issued.
+
 Maintainer procedures are detailed in the [distribution checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md) and [source-preview workflow](RELEASE_PREVIEW.md).
