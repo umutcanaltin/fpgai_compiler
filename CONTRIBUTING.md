@@ -2,7 +2,7 @@
 
 Thank you for improving FPGAI. The most useful contributions are small, independently reproducible changes to compiler semantics, operator support, source emission, documentation, and evidence qualification.
 
-**Important:** The repository now includes the [PolyForm Noncommercial License 1.0.0](LICENSE), a source-available, non-OSI licence permitting uses defined in its terms. Before accepting a contribution, the maintainer must confirm that the contributor has authority to submit it and can agree to appropriate distribution under the chosen terms. Rights over institutional and third-party materials must be checked separately. Do not assume commercial use or rights beyond the licence grant.
+**Important:** The repository now includes the [FPGAI Academic Public License 1.0](LICENSE), a project-specific source-available, non-OSI academic/noncommercial licence permitting uses defined in its terms. Before accepting a contribution, the maintainer must confirm that the contributor has authority to submit it and can agree to appropriate distribution under the chosen terms. Rights over institutional and third-party materials must be checked separately. Do not assume commercial use or rights beyond the licence grant.
 
 ## Discover the code owner before adding another module
 
