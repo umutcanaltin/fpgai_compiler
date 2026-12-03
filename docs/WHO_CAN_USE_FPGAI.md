@@ -1,17 +1,17 @@
 # Who can use FPGAI Compiler?
 
-The current source is offered under the [FPGAI Academic Public License 1.0](../LICENSE), a **source-available, noncommercial** software licence, not OSI-approved open source. These conditions apply only to material the relevant Licensors have authority to license. See [licensing and permissions](LICENSE_DECISION.md) and [earlier licence history](LICENSING_HISTORY.md).
+The current source is offered under [Creative Commons Attribution–NonCommercial 4.0 International (CC BY-NC 4.0)](../LICENSE) **to the extent its actual copyright owners have authority to grant rights**. This is a noncommercial Creative Commons licence, **not an OSI-approved software open-source licence**.
 
-## Academic and noncommercial users
+## Noncommercial use
 
-Eligible independent students, researchers, educators and nonprofit academic projects may inspect, run, modify and distribute the licensed compiler for noncommercial education, teaching, benchmarking, reproducibility and research, under the exact terms of [LICENSE](../LICENSE). Public academic forks and modified covered source must carry the licence and notices and must remain under the same academic terms. Distributing executables containing the compiler also requires corresponding covered source.
+CC BY-NC permits copying, sharing, and adapting covered material **for NonCommercial purposes**, provided attribution is given, the licence is linked, and changes are indicated. NonCommercial is defined by the licence as use not primarily intended for or directed toward commercial advantage or monetary compensation. University employment, for-profit status, research funding, or academic publication alone do not automatically settle the legal analysis.
 
-## Companies and commercial projects
+## Commercial use
 
-For-profit companies using FPGAI for their research or development, including participation in publicly or EU-funded research projects, and commercial consulting, product development, commercial hardware/software design, production and hosted services, **need a separate written commercial licence** from the relevant rightsholders. University affiliation does not automatically exempt proprietary customer product development. There is no automatic free commercial trial.
+Commercial uses that require permission from the copyright owners fall outside CC BY-NC 4.0 and require separately negotiated authorization. The standard CC terms do **not** categorically ban every use by a commercial company or every company-funded academic project; check the real purpose and circumstances.
 
-## Ownership and technology limitations
+## Software-specific caution
 
-The current licence cannot cover third-party tools, proprietary FPGA IP, weights or institutional and contributor code that no Licensor has authority to release. Rights and institution/contributor approvals require independent verification. Generated HLS/RTL/FPGA artifacts are not automatically copyright derivatives merely because the compiler produces them; copyright-protected source included in an artifact and commercial *use of the compiler* remain separate questions.
+Creative Commons [recommends against CC licences for software](https://creativecommons.org/faq/#can-i-apply-a-creative-commons-license-to-software). This licence does not require corresponding source distribution, does not impose ShareAlike, and does not grant patent rights. The underlying university, contributor, vendor, model or dataset rights must be verified separately.
 
-For requests about commercial permissions and source provenance, contact the actual copyright holders or authorized maintainers. Earlier valid PolyForm licence grants for prior copies are not retroactively withdrawn.
+For exact conditions see [LICENSE](../LICENSE); for earlier valid PolyForm/FPGAI APL grants see [licensing history](LICENSING_HISTORY.md); for permissions contact authorized copyright holders.
