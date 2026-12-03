@@ -6,7 +6,7 @@ FPGAI explores the relationship between a **functional neural-network graph**, a
 
 The research implementation also investigates bounded, typed source-event contracts for tensor-element production, consumption, last-reader memory reuse and source-order conformance. A separate, optional research environment explores compiler-guided architecture decisions. These are experimental interfaces, **not a finished general-purpose FPGA toolchain**.
 
-**Proposed licence: [PolyForm Noncommercial License 1.0.0](docs/ACADEMIC_RESEARCH_LICENSE_REVIEW_DRAFT.md) — review stage, NOT EFFECTIVE.** This is a standardized source-available, non-commercial licence proposed for an authorised future release. The repository **currently has no operative software licence**; the proposal grants no permission to use, modify, redistribute or commercialize this code. Rights-holder and institutional approvals and release checks remain outstanding. See [Licensing and permissions](docs/LICENSE_DECISION.md).
+**Licence: [PolyForm Noncommercial License 1.0.0](LICENSE) (`PolyForm-Noncommercial-1.0.0`).** The repository now includes this standardized source-available, non-OSI licence for permitted non-commercial use, modification and distribution. Commercial use outside its permitted purposes requires separate permission. The licence expressly allows use by educational institutions and public research organizations regardless of funding source. **Important:** a licensor can grant only rights it controls; rights-holder, institutional, contributor and third-party clearance for all included material have not been independently verified. See [Licensing and permissions](docs/LICENSE_DECISION.md) and [the official text](LICENSE).
 
 ## Start here
 
