@@ -4,7 +4,7 @@ FPGAI Compiler is an architecture-aware neural-network compiler research project
 
 ## Copyright and source permissions
 
-The repository is publicly viewable but currently has no operative source-code license. GitHub access does not itself grant the right to copy, modify, distribute, sublicense or commercially exploit copyrighted source. For permission requests, contact the repository maintainers. See [Licensing and permissions](docs/LICENSE_DECISION.md).
+The repository includes the [PolyForm Noncommercial License 1.0.0](LICENSE), SPDX identifier `PolyForm-Noncommercial-1.0.0`. Permitted non-commercial use, modification and distribution are subject to its exact terms; commercial use outside those terms requires separate permission from the relevant rights holders. This is **source-available, not OSI open source**. Only material that the relevant licensors have authority to license is covered; ownership of institutional, contributor and third-party material, including generated artifacts, remains subject to verification. See [Licensing and permissions](docs/LICENSE_DECISION.md).
 
 Institutional contributions, third-party components and vendor tools remain subject to their respective owners and applicable agreements.
 
