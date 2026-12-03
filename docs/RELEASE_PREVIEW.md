@@ -7,7 +7,7 @@ For this reason, separately licensed distribution uses a two-stage process:
 1. **Prepare and review a clean-room source preview** assembled only from an explicit allowlist of files.
 2. **After author/IP/license/history approval**, decide separately how and where to publish. No tool in this repository makes that decision or changes GitHub visibility.
 
-The repository now includes [FPGAI Academic Public License 1.0](../LICENSE), but the existence of that file alone does not establish rights for every historical source artifact. Earlier valid PolyForm grants remain relevant (see [licensing history](LICENSING_HISTORY.md)). A separately curated source preview supports technical and rights review; it is **not** evidence that all materials may be redistributed or that scientific results were reproduced. See [Licensing](LICENSE_DECISION.md).
+The repository now includes [CC BY-NC 4.0](../LICENSE), but the existence of that file alone does not establish rights for every historical source artifact. Earlier valid PolyForm and FPGAI APL grants remain relevant (see [licensing history](LICENSING_HISTORY.md)). A separately curated source preview supports technical and rights review; it is **not** evidence that all materials may be redistributed or that scientific results were reproduced. See [Licensing](LICENSE_DECISION.md).
 
 ## Read-only plan
 

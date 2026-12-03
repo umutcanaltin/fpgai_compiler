@@ -1,13 +1,12 @@
 # FPGAI Academic Public Research License 1.0 — proposed terms
 
-> **HISTORICAL DESIGN DRAFT — SUPERSEDED BY THE ROOT LICENSE.** On 3 December 2026, the repository owner requested publication of a final FPGAI Academic Public License 1.0 at [`../LICENSE`](../LICENSE). The draft text below was used to develop that final version, but is **not the operative wording**. Refer to the actual root `LICENSE` at the revision you use, and consult [licensing history](LICENSING_HISTORY.md) about earlier PolyForm copies.
+> **HISTORICAL DESIGN DRAFT — NO LONGER OPERATIVE.** This draft informed an earlier project-specific [FPGAI Academic Public License 1.0](https://github.com/umutcanaltin/fpgai_compiler/blob/f355ea0193930faacaed790c9b33720e7ffe807f/LICENSE), but the current [root LICENSE](../LICENSE) is **CC BY-NC 4.0**. The below historical design text is **not** CC BY-NC's terms; it cannot add source-release, ShareAlike, or company-wide restrictions to the standard CC licence. See [licensing history](LICENSING_HISTORY.md) for earlier grants.
 
 > **DRAFT — NOT AN OPERATIVE SOFTWARE LICENSE.**
 >
 > Prepared for legal, institutional and copyright-holder review. These are
 > proposed terms for a specifically identified **future** release of FPGAI.
-> They do not change the currently published [PolyForm Noncommercial License
-> 1.0.0](../LICENSE), do not confer additional rights now, and cannot revoke
+> These historical draft terms do not amend the current [CC BY-NC 4.0 licence](../LICENSE), do not confer any further rights, and cannot revoke
 > rights validly granted on earlier copies. This is a custom *source-available,
 > noncommercial* licence, **not an OSI-approved open-source licence**.
 

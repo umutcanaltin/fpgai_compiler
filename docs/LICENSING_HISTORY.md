@@ -1,23 +1,27 @@
 # FPGAI licensing history
 
-This record explains the **source-code licensing changes** visible in Git history. It does not create, replace or terminate a license grant.
+This record tracks licences published in the repository. It does not itself grant or terminate rights, and it does not establish that the account owner controls copyrights in institutional or contributor code.
 
-## 3 December 2026 — Original PolyForm publication
+## 3 December 2026 — PolyForm Noncommercial License 1.0.0
 
-The repository owner published [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) at commit [`6b1214a3b2092881f7715dcb6abc69b5a9797189`](https://github.com/umutcanaltin/fpgai_compiler/commit/6b1214a3b2092881f7715dcb6abc69b5a9797189). The historical licence text remains visible in [that revision's `LICENSE`](https://github.com/umutcanaltin/fpgai_compiler/blob/6b1214a3b2092881f7715dcb6abc69b5a9797189/LICENSE).
+The owner published PolyForm Noncommercial License 1.0.0 in commit [`6b1214a3b2092881f7715dcb6abc69b5a9797189`](https://github.com/umutcanaltin/fpgai_compiler/commit/6b1214a3b2092881f7715dcb6abc69b5a9797189). See the [exact historical licence text](https://github.com/umutcanaltin/fpgai_compiler/blob/6b1214a3b2092881f7715dcb6abc69b5a9797189/LICENSE).
 
-The standard PolyForm Noncommercial licence expressly permits eligible educational institutions and public research organizations even when commercially funded, and permits noncommercial distribution under its terms.
+The standard grants defined noncommercial rights and has a broad educational/public research institution provision, including irrespective of funding source.
 
 ## 3 December 2026 — FPGAI Academic Public License 1.0
 
-A later change on the default branch replaced root `LICENSE` with the project-specific [FPGAI Academic Public License 1.0](../LICENSE). The new academic-public/copyleft-style terms allow public noncommercial academic forks and research use, while requiring separate permission for company R&D, consulting and commercial product development, including commercial entities participating in public-funded projects.
+The owner replaced PolyForm with a custom FPGAI Academic Public License 1.0 in merged PR [#4](https://github.com/umutcanaltin/fpgai_compiler/pull/4), merge commit [`f355ea0193930faacaed790c9b33720e7ffe807f`](https://github.com/umutcanaltin/fpgai_compiler/commit/f355ea0193930faacaed790c9b33720e7ffe807f). See the [historical FPGAI-APL licence text](https://github.com/umutcanaltin/fpgai_compiler/blob/f355ea0193930faacaed790c9b33720e7ffe807f/LICENSE).
 
-**The new terms apply to material made available under them only to the extent each licensor possesses the relevant rights.** The mere publication of a new `LICENSE` does not verify copyright ownership, employment-related IP rights, university approval, third-party permissions or the right to relicense another party's contributions.
+It allowed certain academic noncommercial use and reciprocal redistribution while expressly excluding defined company R&D and commercial services. This custom licence is no longer the default branch's current licence.
 
-**Prior valid grants cannot automatically be revoked retroactively.** Recipients who validly obtained a prior version under PolyForm may continue relying on those prior valid rights. The same source repository may therefore have different licensing histories for earlier and later versions.
+## 3 December 2026 — Creative Commons Attribution–NonCommercial 4.0 International
 
-Neither licence covers vendor IP or other third-party materials that the relevant licensors do not control.
+The owner then selected **CC BY-NC 4.0**, replacing the root `LICENSE` with the [standard CC BY-NC 4.0 legal text](../LICENSE). The same licence's official canonical page is https://creativecommons.org/licenses/by-nc/4.0/. This current standard allows NonCommercial sharing and adaptations with attribution, but **does not carry forward the custom FPGAI-APL source-redistribution/ShareAlike-style obligations or its explicit prohibition of every company's publicly funded R&D**.
 
-## Verification and release
+**Important caution:** [Creative Commons does not recommend CC licences for software](https://creativecommons.org/faq/#can-i-apply-a-creative-commons-license-to-software); its terms do not require disclosure of corresponding source or offer the patent provisions typical of software licences.
 
-Consult [licensing and permissions](LICENSE_DECISION.md), [the rights/ownership checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md), the actual licence at the checked-out revision, and professional legal advice regarding contributor and institutional rights. This historical log is not itself a legal licence or certification.
+## Continuing rights, boundaries and approvals
+
+Changes in licence terms for newer versions do **not automatically revoke valid rights earlier recipients obtained** under earlier licences, to the extent those rights were granted by actual rightsholders. Rights in code authored or owned by other institutions, contributors or vendors cannot be conferred by an unauthorized party merely by committing a licence file.
+
+Consult the root `LICENSE` **at the exact version** of the code used, [licensing and permissions](LICENSE_DECISION.md), and the [rights/release checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md). All institutional, contributor, third-party and confidentiality obligations must be verified independently.
