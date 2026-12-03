@@ -1,21 +1,33 @@
-# Licensing and permissions
+# FPGAI licensing and permissions
 
-**Current GitHub licence:** [PolyForm Noncommercial License 1.0.0](../LICENSE) (`PolyForm-Noncommercial-1.0.0`). The standard terms have been added to the repository's `main` branch at the repository owner's request on 3 December 2026.
+**Current licence:** [FPGAI Academic Public License 1.0](../LICENSE) (FPGAI-APL-1.0, a **project-specific name**, not an official SPDX licence identifier). The project adopted this custom, source-available academic/noncommercial licence on 3 December 2026 for the code on the updated default branch, to the extent each licensor is authorized to license its material. It is **not OSI-approved open-source software**.
 
-This is a standardized **source-available, not OSI-approved open-source** software licence. It permits use, modification and redistribution for its defined noncommercial purposes. Commercial use outside its defined permitted purposes requires separate authorisation from all necessary rights holders.
+## Permitted without a commercial licence
 
-**Important scope detail:** Educational institutions and public research organizations are expressly included as permitted users irrespective of funding source or funding obligations. Do not describe this licence as prohibiting *all* commercial sponsorship or company-linked academic activity.
+Independent academic and noncommercial scientific research, university teaching, student projects, evaluation, reproducibility, compiling and running the source, research modifications, and noncommercial public academic forks and sharing, under the exact terms of [LICENSE](../LICENSE). Public distribution of covered modifications must preserve notices and use the same licence. Distributing compiled forms containing covered code also carries corresponding-source obligations.
 
-## Ownership and third-party limitations
+## Requires a separate commercial licence
 
-The existence of a root `LICENSE` file does **not** establish that the GitHub account holder can license every contribution, institutional invention, dependency, generated hardware artifact, model weight or dataset in the repository. The grant can apply only insofar as the actual licensor possesses the relevant rights. Written institutional (including Radboud if applicable), contributor and third-party permissions have **not been verified through this documentation update**. Promptly review the release with the actual rightsholders and correct the licence/release scope if required.
+For-profit organizations using the compiler for company research or development, including commercial-company participation in publicly funded (including EU-funded) research projects, as well as commercial accelerator/FPGA/chip/software/toolchain engineering, paid consulting, production systems, commercial services and proprietary customer deliverables. University status alone does not permit customer-directed commercial product development. A commercial evaluation permission is not automatically granted.
 
-External proprietary FPGA vendor tools, binaries and IP are neither included in nor sublicensed by the software licence. Statutory exceptions and separate agreements remain unaffected.
+**Funding nuance:** Ordinary academic grants and salaries do not automatically disqualify independent university research. The actual use, project purpose, parties and contractual obligations determine whether the academic grant applies. See [LICENSE](../LICENSE) for controlling definitions.
 
-## Other permissions and licensing
+## Generated outputs and third-party rights
 
-For commercial development, distribution beyond the licence terms, or questions about scope and eligibility, contact the maintainers and obtain separate written permission from the actual rightsholders. Do not assume the repository maintainer alone holds every necessary right.
+Using the compiler for commercial design work may require a commercial licence even if the resulting output is independent code. A generated HLS, RTL, FPGA or AI model artifact is not automatically a copyright derivative merely because the compiler produced it. Copyright-protected templates/code incorporated into an output, and AMD/Xilinx proprietary toolchains, datasets, model weights and other third-party IP, have separate rights constraints.
 
-Earlier [custom academic working terms](ACADEMIC_RESEARCH_LICENSE_PROPOSAL.md) and [standard-licence evaluation](ACADEMIC_RESEARCH_LICENSE_REVIEW_DRAFT.md) are historical planning notes, **not additional licences**. The official operative text is [LICENSE](../LICENSE), not those notes.
+## Ownership and permission verification
 
-The [rights/history/source-release checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md) and [release-preview workflow](RELEASE_PREVIEW.md) identify technical, security and rights matters that still require separate review. Publishing a standard licence does not itself establish that the original experiments are reproducible, that hardware qualifies, or that a full research artifact is approved.
+**The publication of a LICENSE file is not proof of copyright ownership or institutional approval.** The compiler contains academic research material; institutional, employer, contributor, and third-party ownership and obligations—including Radboud if applicable—have **not been independently verified by the licence change**. A copyright holder can only grant rights it controls. Review the [rights and release checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md) and obtain the necessary approvals for the relevant files and intended distributions.
+
+## Earlier versions and licence history
+
+The repository previously published [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0). **Valid licences previously granted under that version are not retroactively withdrawn** merely by changing terms for later versions. The [licensing history](LICENSING_HISTORY.md) records the source revision where the former licence was published.
+
+The [OMNeT++ academic/commercial model](https://omnetpp.org/intro/license) informed the current FPGAI-specific licence; OMNeT++'s actual licence is **not** the legal text used by FPGAI.
+
+Earlier [FPGAI drafting documents](FPGAI_ACADEMIC_RESEARCH_NONCOMMERCIAL_LICENSE_1_0_DRAFT.md) and [strategy review](FPGAI_LICENSE_STRATEGY_REVIEW.md) are historical development notes, not additional grants or overrides of the current root [LICENSE](../LICENSE).
+
+## Commercial requests and source permission questions
+
+Contact the actual copyright holders or authorized repository maintainers for written commercial licensing terms, permissions beyond the current grant and ownership-related questions. No commercial licence pricing or institutional endorsement is implied. The terms of [LICENSE](../LICENSE) govern the rights those licensors may lawfully grant.

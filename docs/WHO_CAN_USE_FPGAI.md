@@ -1,15 +1,17 @@
-# Repository access and permitted use
+# Who can use FPGAI Compiler?
 
-FPGAI Compiler source code is publicly viewable on GitHub. The repository does not currently include an operative source-code license. The ability to view or fork source through GitHub does not itself grant general permission to copy, modify, redistribute or commercially deploy copyrighted code.
+The current source is offered under the [FPGAI Academic Public License 1.0](../LICENSE), a **source-available, noncommercial** software licence, not OSI-approved open source. These conditions apply only to material the relevant Licensors have authority to license. See [licensing and permissions](LICENSE_DECISION.md) and [earlier licence history](LICENSING_HISTORY.md).
 
-## Permission requests
+## Academic and noncommercial users
 
-Researchers, educators, independent developers and businesses interested in evaluation, collaboration or reuse should contact maintainers to clarify rights and any necessary written authorization. Academic or non-commercial intent does not itself create a software license.
+Eligible independent students, researchers, educators and nonprofit academic projects may inspect, run, modify and distribute the licensed compiler for noncommercial education, teaching, benchmarking, reproducibility and research, under the exact terms of [LICENSE](../LICENSE). Public academic forks and modified covered source must carry the licence and notices and must remain under the same academic terms. Distributing executables containing the compiler also requires corresponding covered source.
 
-Vendor toolchains, datasets, generated FPGA IP and third-party dependencies remain subject to separate agreements.
+## Companies and commercial projects
 
-## Technical guides
+For-profit companies using FPGAI for their research or development, including participation in publicly or EU-funded research projects, and commercial consulting, product development, commercial hardware/software design, production and hosted services, **need a separate written commercial licence** from the relevant rightsholders. University affiliation does not automatically exempt proprietary customer product development. There is no automatic free commercial trial.
 
-See [Using FPGAI](USING_FPGAI.md), the [network gallery](../examples/NETWORK_GALLERY.md), [Supported features](SUPPORTED_FEATURES.md) and [AMD toolchain setup](AMD_TOOLCHAIN_SETUP.md).
+## Ownership and technology limitations
 
-For the current source licensing position, see [Licensing](LICENSE_DECISION.md). No OSI-approved open-source, academic research-only or commercial license is granted by this guide.
+The current licence cannot cover third-party tools, proprietary FPGA IP, weights or institutional and contributor code that no Licensor has authority to release. Rights and institution/contributor approvals require independent verification. Generated HLS/RTL/FPGA artifacts are not automatically copyright derivatives merely because the compiler produces them; copyright-protected source included in an artifact and commercial *use of the compiler* remain separate questions.
+
+For requests about commercial permissions and source provenance, contact the actual copyright holders or authorized maintainers. Earlier valid PolyForm licence grants for prior copies are not retroactively withdrawn.
