@@ -1,17 +1,21 @@
 # Licensing and permissions
 
-FPGAI Compiler is publicly viewable on GitHub. **No operative source-code license has been published with this repository at present.** Public visibility does not itself authorize copying, modification, redistribution, sublicensing or commercial deployment of copyrighted material. Existing statutory rights and separate agreements remain unaffected.
+**Current GitHub licence:** [PolyForm Noncommercial License 1.0.0](../LICENSE) (`PolyForm-Noncommercial-1.0.0`). The standard terms have been added to the repository's `main` branch at the repository owner's request on 3 December 2026.
 
-## Permission requests
+This is a standardized **source-available, not OSI-approved open-source** software licence. It permits use, modification and redistribution for its defined noncommercial purposes. Commercial use outside its defined permitted purposes requires separate authorisation from all necessary rights holders.
 
-For research use, educational collaboration, integration or commercial evaluation, contact the repository maintainers to discuss scope and obtain any necessary written authorization from the appropriate rights holders. Academic or non-profit intent does not automatically create software use permissions.
+**Important scope detail:** Educational institutions and public research organizations are expressly included as permitted users irrespective of funding source or funding obligations. Do not describe this licence as prohibiting *all* commercial sponsorship or company-linked academic activity.
 
-## Distribution terms
+## Ownership and third-party limitations
 
-A definitive license, if adopted, must be approved by the relevant rights holders following institutional, contributor and third-party review. No open-source, research-only or commercial license is granted by this document. Source-available distribution with field-of-use restrictions is not OSI-approved open source.
+The existence of a root `LICENSE` file does **not** establish that the GitHub account holder can license every contribution, institutional invention, dependency, generated hardware artifact, model weight or dataset in the repository. The grant can apply only insofar as the actual licensor possesses the relevant rights. Written institutional (including Radboud if applicable), contributor and third-party permissions have **not been verified through this documentation update**. Promptly review the release with the actual rightsholders and correct the licence/release scope if required.
 
-A [historical academic distribution option](ACADEMIC_RESEARCH_LICENSE_PROPOSAL.md) is retained for review and does not constitute a licensing decision or an effective permission grant.
+External proprietary FPGA vendor tools, binaries and IP are neither included in nor sublicensed by the software licence. Statutory exceptions and separate agreements remain unaffected.
 
-**Proposed standard licence (not yet effective):** [PolyForm Noncommercial License 1.0.0](ACADEMIC_RESEARCH_LICENSE_REVIEW_DRAFT.md). This published proposal is for rightsholder, institutional and legal review only. No rights or commercial-use restrictions are granted under PolyForm until an approved operative release is issued.
+## Other permissions and licensing
 
-Maintainer procedures are detailed in the [distribution checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md) and [source-preview workflow](RELEASE_PREVIEW.md).
+For commercial development, distribution beyond the licence terms, or questions about scope and eligibility, contact the maintainers and obtain separate written permission from the actual rightsholders. Do not assume the repository maintainer alone holds every necessary right.
+
+Earlier [custom academic working terms](ACADEMIC_RESEARCH_LICENSE_PROPOSAL.md) and [standard-licence evaluation](ACADEMIC_RESEARCH_LICENSE_REVIEW_DRAFT.md) are historical planning notes, **not additional licences**. The official operative text is [LICENSE](../LICENSE), not those notes.
+
+The [rights/history/source-release checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md) and [release-preview workflow](RELEASE_PREVIEW.md) identify technical, security and rights matters that still require separate review. Publishing a standard licence does not itself establish that the original experiments are reproducible, that hardware qualifies, or that a full research artifact is approved.
