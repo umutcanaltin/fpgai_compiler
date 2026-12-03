@@ -1,39 +1,23 @@
-# Standard noncommercial software license — review proposal
+# Historical review: PolyForm Noncommercial 1.0.0 for FPGAI
 
-> **NOT OPERATIVE / NO LICENCE GRANTED.** This document records a candidate standard licence for review. The repository has no operative source licence. Do not copy this proposal or the linked terms into a root `LICENSE` file before the documented rightsholder, institutional and release approvals.
+**Status update (3 December 2026):** The repository owner has now placed the official [PolyForm Noncommercial License 1.0.0](../LICENSE) in the repository root on `main`. **The root LICENSE is the licence text; this historical discussion is not a second licence or an amendment to its terms.**
 
-## Recommended standard
-
-**Name:** PolyForm Noncommercial License 1.0.0  
 **SPDX identifier:** `PolyForm-Noncommercial-1.0.0`  
-**Official text (unchanged):** https://polyformproject.org/licenses/noncommercial/1.0.0  
-**SPDX listing:** https://spdx.org/licenses/PolyForm-Noncommercial-1.0.0.html
+**Official text:** https://polyformproject.org/licenses/noncommercial/1.0.0
 
-The PolyForm Project publishes this as a standardized software licence allowing permitted noncommercial use, modification, and redistribution. It is **source-available, not OSI-approved open source**. Commercial uses outside its permitted purposes require a separately negotiated licence from all necessary rights holders.
+## Why this standard licence was chosen
 
-### Important nuance for the FPGAI team
+The official PolyForm Noncommercial 1.0.0 terms permit noncommercial research, testing, modification and distribution of licensed software. Commercial uses outside the defined permitted purposes require separate permission from relevant rightsholders. This is a source-available licence, **not OSI-approved open source**.
 
-Under the exact standard terms, educational institutions and public research organizations are permitted users **regardless of the source of funding or obligations arising from that funding**. This may allow university activities funded by commercial sponsors. The licence is purpose/organization based, not a blanket prohibition on every person connected to a company or every commercially sponsored academic project.
+**Important exception:** The standard text permits use by educational institutions and public research organizations **regardless of funding source and funding obligations**. It therefore is not a universal ban on company-sponsored university research. Do not append bespoke restrictions while calling the result unchanged PolyForm.
 
-If the actual aim is to prohibit *all* commercial sponsorship or any company-linked research, the standard PolyForm Noncommercial 1.0.0 terms **may not match that aim**. Do not append bespoke restrictions while continuing to label the result as an unchanged PolyForm licence. Consult legal/rightsholder reviewers about another model if the standard exception is too broad.
+## Outstanding review and release work
 
-### Distinction from other similarly named licences
+- [ ] Verify and obtain appropriate institutional (including Radboud where applicable), contributor and third-party rights-holder approvals for the precise scope of files and releases.
+- [ ] Check that the standard licence's educational/public-research organization terms match all intended restrictions.
+- [ ] Verify source history, confidential materials, external dependencies, generated hardware, model weights and distributed package contents.
+- [ ] Have qualified counsel assess the existing public grant, licensing authority, contributor notices, commercial exceptions and any required remediation.
+- [ ] Identify actual copyright owners and any `Required Notice:` lines they provide; **do not invent copyright ownership**.
+- [ ] Align paper artifact statements with the specific rights-approved source release and independently reproducible evidence.
 
-- **PolyForm Strict 1.0.0:** Noncommercial use but **no licence to change or distribute software**; limits academic reproducibility and collaboration.
-- **Academic Free License (AFL-3.0):** Allows **commercial use** despite its name; not appropriate for the stated restriction.
-- **Creative Commons BY-NC:** Creative Commons recommends **against using its licences for source code**. Do not use it as the primary compiler-software licence.
-
-## Decision and release checklist
-
-- [ ] Obtain rights-holder and Radboud/institutional approvals for the precise scope of files and existing contributions.
-- [ ] Decide whether the standard organization's funded-research exception is acceptable.
-- [ ] Check third-party source, university intellectual property, historical secrets, vendor restrictions and package contents.
-- [ ] Obtain legal review confirming the licence choice and the authority to issue it.
-- [ ] Identify copyright notices, named licensor(s), exact reviewed release/version and effective date.
-- [ ] After written approval, put the **verbatim official PolyForm Noncommercial 1.0.0 text** in the authorised release's root `LICENSE` file, including accurate `Required Notice:` lines as appropriate.
-- [ ] Update `README.md`, `NOTICE.md`, `docs/LICENSE_DECISION.md`, publication/artifact statements and citation references to the approved release.
-- [ ] Define a separate written commercial licensing/contact channel if desired.
-
-**Until all approvals are in place:** this proposal may be publicly displayed on `main` for transparency, but it does not confer any licence rights. `main` remains publicly viewable without an operative software licence.
-
-Previous custom terms in the earlier draft are **superseded by this standard-licence evaluation**, not adopted. See [historical terms](ACADEMIC_RESEARCH_LICENSE_PROPOSAL.md) and [release checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md).
+Earlier [custom academic working terms](ACADEMIC_RESEARCH_LICENSE_PROPOSAL.md) are superseded in the repository's licence choice, not binding. See the [licence decision](LICENSE_DECISION.md) and [release checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md).
