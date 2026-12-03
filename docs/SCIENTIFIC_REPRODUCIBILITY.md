@@ -61,7 +61,7 @@ No general formal soundness theorem, universal accelerator performance gain, FPG
 
 ## Open-science release
 
-The repository has no approved distribution license. Before releasing source, datasets or original native study outputs, complete [the ownership and source-history checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md), secure rightsholder approval and scrub any affected historical commits if necessary. Source redaction in one file does **not** remove secrets from Git history.
+The repository now includes [PolyForm Noncommercial License 1.0.0](../LICENSE), but the licensor must still verify that it has rights to license the precise included source. Before publishing a separately curated research artifact, dataset or original native study outputs, complete [the ownership and source-history checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md), secure the relevant rightsholder approvals and scrub affected historical commits if necessary. Source redaction in one file does **not** remove secrets from Git history.
 
 The research manuscript, public documentation and source release should be reviewed separately: a publication-ready paper does not by itself authorize publishing the entire research repository.
 
