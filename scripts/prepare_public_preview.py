@@ -21,7 +21,7 @@ SCHEMA="fpgai-research/clean-room-preview/v1"
 
 PUBLIC_FILES=frozenset({
     ".gitignore", "pyproject.toml", "MANIFEST.in", "Makefile",
-    "README.md","CONTRIBUTING.md","CITATION.md","NOTICE.md","SECURITY.md",
+    "README.md","CONTRIBUTING.md","CITATION.md","NOTICE.md","LICENSE","SECURITY.md",
     "CHANGELOG.md","SUPPORT.md","CODE_OF_CONDUCT.md",
     "examples/README.md","examples/NETWORK_GALLERY.md",
     "examples/make_toy_onnx.py","examples/make_neural_network_onnx.py",
@@ -37,6 +37,7 @@ PUBLIC_FILES=frozenset({
     "docs/FAQ.md","docs/RELEASE_PREVIEW.md","docs/ROADMAP.md",
     "docs/LICENSE_DECISION.md","docs/OPEN_SOURCE_RELEASE_CHECKLIST.md",
     "docs/ACADEMIC_RESEARCH_LICENSE_PROPOSAL.md",
+    "docs/ACADEMIC_RESEARCH_LICENSE_REVIEW_DRAFT.md",
     "docs/WHO_CAN_USE_FPGAI.md",
     "docs/AMD_TOOLCHAIN_SETUP.md","docs/FPGA_DEPLOYMENT.md",
     "docs/PYNQ_Z2_BOARD_DMA_PILOT.md",
