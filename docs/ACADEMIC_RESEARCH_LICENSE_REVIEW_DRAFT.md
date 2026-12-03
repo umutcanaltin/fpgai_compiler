@@ -1,6 +1,6 @@
 # Historical review: PolyForm Noncommercial 1.0.0 for FPGAI
 
-**Status update (3 December 2026):** The repository owner initially placed PolyForm Noncommercial 1.0.0 in the repository root, then replaced it with [FPGAI Academic Public License 1.0](../LICENSE). **The root LICENSE at the relevant commit is the licence text; this document is a historical review only, and earlier valid PolyForm rights are not retroactively withdrawn.** See [licensing history](LICENSING_HISTORY.md).
+**Historical review only (3 December 2026):** PolyForm Noncommercial 1.0.0 was initially committed, then replaced by a custom FPGAI Academic Public License, which was subsequently replaced by [CC BY-NC 4.0](../LICENSE) on the default branch. The current root `LICENSE` is CC BY-NC 4.0, **not PolyForm**. Previous valid grants remain relevant. See [licensing history](LICENSING_HISTORY.md) and [the historical PolyForm licence](https://github.com/umutcanaltin/fpgai_compiler/blob/6b1214a3b2092881f7715dcb6abc69b5a9797189/LICENSE).
 
 **SPDX identifier:** `PolyForm-Noncommercial-1.0.0`  
 **Official text:** https://polyformproject.org/licenses/noncommercial/1.0.0
