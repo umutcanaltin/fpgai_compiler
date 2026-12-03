@@ -4,6 +4,8 @@
 
 The Creative Commons deed and complete terms are available from the licensor's publisher at https://creativecommons.org/licenses/by-nc/4.0/ and https://creativecommons.org/licenses/by-nc/4.0/legalcode.en.
 
+**Python package metadata:** The `pyproject.toml` release configuration declares `CC-BY-NC-4.0` as its SPDX license expression under PEP 639 and includes both `LICENSE` and `NOTICE.md` in wheel metadata. This is a package-discovery statement, not an independent rights/ownership approval.
+
 ## What this standard licence permits
 
 Under its exact terms, users may **Share** and **Adapt** licensed copyright material for **NonCommercial** purposes, with appropriate attribution, a link to the licence and indication of changes. NonCommercial means not primarily intended for or directed toward commercial advantage or monetary compensation. These terms apply to uses requiring copyright permission and do not limit applicable statutory exceptions.
