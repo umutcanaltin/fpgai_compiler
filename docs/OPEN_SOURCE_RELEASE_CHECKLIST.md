@@ -55,7 +55,9 @@ over **all refs**, not just `HEAD`; scanner invocation/version may vary,
 so retain a review record instead of assuming a particular command is
 universally available.
 
-For a nonpublishable allowlisted source preview, see [Release preview](RELEASE_PREVIEW.md). A successful documentation link audit cannot establish license ownership, history cleanliness, a safe new repository or scientific validity.\n\nThe script is intentionally fail-closed: local approval details belong
+For a nonpublishable allowlisted source preview, see [Release preview](RELEASE_PREVIEW.md). A successful documentation link audit cannot establish license ownership, history cleanliness, a safe new repository or scientific validity.
+
+The script is intentionally fail-closed: local approval details belong
 in a gitignored `release-approval.json` (never share it) and a human
 must review the complete historical/security/license findings.
 
