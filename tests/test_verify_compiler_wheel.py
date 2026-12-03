@@ -179,8 +179,8 @@ def test_wheel_rejects_unknown_licensing_metadata(tmp_path, metadata_addendum):
 
 
 def test_cc_by_nc_wheel_contains_exact_attested_license_and_notice(tmp_path):
-    license_text = b"CC BY-NC 4.0 synthetic legal text\\n"
-    notice = b"Notices for synthetic source\\n"
+    license_text = b"CC BY-NC 4.0 synthetic legal text\n"
+    notice = b"Notices for synthetic source\n"
     wheel = _wheel(tmp_path / "fpgai_research-0.3.0.dev0-py3-none-any.whl",
                    notice=notice, license=license_text)
     receipt = gate.inspect_wheel(
@@ -222,7 +222,7 @@ def test_cc_by_nc_staged_license_must_be_present_and_allowlisted(tmp_path):
 def test_cc_by_nc_rejects_wrong_spdx_expression(tmp_path):
     wheel = _wheel(tmp_path / "fpgai_research-0.3.0.dev0-py3-none-any.whl",
                    notice=b"staged", license=b"licensed",
-                   metadata_addendum="License-Expression: MIT\\n")
+                   metadata_addendum="License-Expression: MIT\n")
     with pytest.raises(ValueError, match="Incorrect wheel License-Expression"):
         gate.inspect_wheel(
             wheel, _selected() | {"NOTICE.md", "LICENSE"},
