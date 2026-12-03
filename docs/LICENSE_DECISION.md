@@ -1,33 +1,35 @@
 # FPGAI licensing and permissions
 
-**Current licence:** [FPGAI Academic Public License 1.0](../LICENSE) (FPGAI-APL-1.0, a **project-specific name**, not an official SPDX licence identifier). The project adopted this custom, source-available academic/noncommercial licence on 3 December 2026 for the code on the updated default branch, to the extent each licensor is authorized to license its material. It is **not OSI-approved open-source software**.
+**Current licence:** [Creative Commons Attribution–NonCommercial 4.0 International](../LICENSE), SPDX identifier `CC-BY-NC-4.0`. The unmodified published CC licence text is in the root `LICENSE`. The current licensing choice was expressly requested by the repository maintainer on 3 December 2026 for material that the relevant copyright holders have authority to license.
 
-## Permitted without a commercial licence
+The Creative Commons deed and complete terms are available from the licensor's publisher at https://creativecommons.org/licenses/by-nc/4.0/ and https://creativecommons.org/licenses/by-nc/4.0/legalcode.en.
 
-Independent academic and noncommercial scientific research, university teaching, student projects, evaluation, reproducibility, compiling and running the source, research modifications, and noncommercial public academic forks and sharing, under the exact terms of [LICENSE](../LICENSE). Public distribution of covered modifications must preserve notices and use the same licence. Distributing compiled forms containing covered code also carries corresponding-source obligations.
+## What this standard licence permits
 
-## Requires a separate commercial licence
+Under its exact terms, users may **Share** and **Adapt** licensed copyright material for **NonCommercial** purposes, with appropriate attribution, a link to the licence and indication of changes. NonCommercial means not primarily intended for or directed toward commercial advantage or monetary compensation. These terms apply to uses requiring copyright permission and do not limit applicable statutory exceptions.
 
-For-profit organizations using the compiler for company research or development, including commercial-company participation in publicly funded (including EU-funded) research projects, as well as commercial accelerator/FPGA/chip/software/toolchain engineering, paid consulting, production systems, commercial services and proprietary customer deliverables. University status alone does not permit customer-directed commercial product development. A commercial evaluation permission is not automatically granted.
+**The licence is not a research-only licence and does not categorically prohibit every use by a for-profit entity or every industry-funded university research project.** Actual purpose and applicable law matter. Commercial uses outside the standard NC permission require separate rights-holder authorization.
 
-**Funding nuance:** Ordinary academic grants and salaries do not automatically disqualify independent university research. The actual use, project purpose, parties and contractual obligations determine whether the academic grant applies. See [LICENSE](../LICENSE) for controlling definitions.
+**Important:** CC BY-NC 4.0 does **not** require adapted material to be relicensed under the same terms (there is no SA/ShareAlike requirement), does **not** require redistribution of source code for compiled programs, and does **not** grant affirmative patent rights. The earlier FPGAI Academic Public License source-copyleft requirements **do not apply to newly licensed CC BY-NC copies**.
 
-## Generated outputs and third-party rights
+## Why this is unusual for software
 
-Using the compiler for commercial design work may require a commercial licence even if the resulting output is independent code. A generated HLS, RTL, FPGA or AI model artifact is not automatically a copyright derivative merely because the compiler produced it. Copyright-protected templates/code incorporated into an output, and AMD/Xilinx proprietary toolchains, datasets, model weights and other third-party IP, have separate rights constraints.
+Creative Commons explicitly [recommends against using CC licences for computer software](https://creativecommons.org/faq/#can-i-apply-a-creative-commons-license-to-software), because the licences do not contain source-code distribution rules, omit the patent clauses common in software licences, and may be incompatible with common software licences.
 
-## Ownership and permission verification
+The owner chose CC BY-NC 4.0 notwithstanding that recommendation. It is **not Open Source Initiative-approved open-source software** due to its noncommercial restriction.
 
-**The publication of a LICENSE file is not proof of copyright ownership or institutional approval.** The compiler contains academic research material; institutional, employer, contributor, and third-party ownership and obligations—including Radboud if applicable—have **not been independently verified by the licence change**. A copyright holder can only grant rights it controls. Review the [rights and release checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md) and obtain the necessary approvals for the relevant files and intended distributions.
+## Copyright ownership, vendors and generated artifacts
 
-## Earlier versions and licence history
+Each licensor can grant permissions only in material it owns or is authorized to license. **This licensing update does not establish institutional/employer approval (including Radboud if relevant), contributor rights, third-party permissions or the right to redistribute confidential research records.** See the [rights and release checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md).
 
-The repository previously published [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0). **Valid licences previously granted under that version are not retroactively withdrawn** merely by changing terms for later versions. The [licensing history](LICENSING_HISTORY.md) records the source revision where the former licence was published.
+The licence does not automatically govern independently authored HLS/RTL/FPGA outputs produced with the compiler merely because it was run; copyright in embedded protected templates or copied source must be assessed separately. It does not license AMD/Xilinx proprietary tools, dependencies, vendor IP, models, model weights or datasets whose rights belong to others.
 
-The [OMNeT++ academic/commercial model](https://omnetpp.org/intro/license) informed the current FPGAI-specific licence; OMNeT++'s actual licence is **not** the legal text used by FPGAI.
+## Earlier versions and grants
 
-Earlier [FPGAI drafting documents](FPGAI_ACADEMIC_RESEARCH_NONCOMMERCIAL_LICENSE_1_0_DRAFT.md) and [strategy review](FPGAI_LICENSE_STRATEGY_REVIEW.md) are historical development notes, not additional grants or overrides of the current root [LICENSE](../LICENSE).
+The repository previously carried [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) and the project-specific FPGAI Academic Public License 1.0. **Valid rights granted for older copies are not retroactively withdrawn** merely by changing the licence for a later version. Consult [licensing history](LICENSING_HISTORY.md) and the `LICENSE` file at the exact revision in question.
 
-## Commercial requests and source permission questions
+Historical proposals and the OMNeT++ licensing discussion are **not additional operative licences** for current sources. The actual current terms are [CC BY-NC 4.0](../LICENSE).
 
-Contact the actual copyright holders or authorized repository maintainers for written commercial licensing terms, permissions beyond the current grant and ownership-related questions. No commercial licence pricing or institutional endorsement is implied. The terms of [LICENSE](../LICENSE) govern the rights those licensors may lawfully grant.
+## Commercial requests
+
+For permission beyond CC BY-NC 4.0, contact the actual copyright rights holders or authorized repository maintainers for written commercial licensing. No pricing, sponsorship endorsement, patent licence, or broader institutional permission is implied.
