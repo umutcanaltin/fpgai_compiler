@@ -139,6 +139,28 @@ python -m scripts.verify_compiler_wheel \
 
 No wheel passing status, public redistribution right, timing closure or board-performance claim is implied by the previously passing source-preview tests.
 
+### Current CC BY-NC 4.0 wheel metadata gate (3 December 2026)
+
+The current source distribution declares `license = "CC-BY-NC-4.0"` and
+`license-files = ["LICENSE", "NOTICE.md"]` under PEP 639 using
+`setuptools>=77`. The current nonpublishable wheel inspector requires
+both staged files to match their wheel copies byte-for-byte, and requires
+the exact `CC-BY-NC-4.0` License-Expression and both License-File headers.
+Unknown or additional license metadata, unexpected wheel members, or
+unattested licence files are rejected. The root licence remains the
+authoritative legal text; notices and package metadata do not add rights.
+
+A **synthetic, isolated PEP 639 wheel build** confirmed that setuptools
+emits the two files at `.dist-info/licenses/LICENSE` and
+`.dist-info/licenses/NOTICE.md` and supplies the expected SPDX expression.
+**The full FPGAI preview/wheel regression has not been rerun** after this
+licensing metadata update. Run the existing tests and create-only wheel
+workflow before publishing or relying on a new distribution. Rights-holder,
+institutional, dependency and history checks still remain unverified.
+
+The following November 2026 notice-only wheel experiments are **historical**;
+their no-LICENSE assumptions do not describe the current gate.
+
 ### 10 November 2026 — NOTICE wheel metadata gate correction
 
 The author ran **9/9 original wheel verifier tests** and a successful read-only wheel plan. The real wheel build proceeded to wheel member inspection, then the original audit rejected the standard generated `fpgai_research-0.3.0.dev0.dist-info/licenses/NOTICE.md` member. The exception occurred **before** the separate wheel installation or CLI smoke; those are not yet verified. This is a packaging-auditor false positive, not evidence of ONNX compiler or numerical failure.
