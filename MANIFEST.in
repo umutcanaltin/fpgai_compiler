@@ -4,6 +4,7 @@ include CONTRIBUTING.md
 include CHANGELOG.md
 include CITATION.md
 include NOTICE.md
+include LICENSE
 include SECURITY.md
 include SUPPORT.md
 include CODE_OF_CONDUCT.md
@@ -24,6 +25,7 @@ include docs/COMPILER_OPERATOR_CONTRIBUTION.md
 include docs/LICENSE_DECISION.md
 include docs/OPEN_SOURCE_RELEASE_CHECKLIST.md
 include docs/ACADEMIC_RESEARCH_LICENSE_PROPOSAL.md
+include docs/ACADEMIC_RESEARCH_LICENSE_REVIEW_DRAFT.md
 include docs/WHO_CAN_USE_FPGAI.md
 include docs/AMD_TOOLCHAIN_SETUP.md
 include docs/FPGA_DEPLOYMENT.md
