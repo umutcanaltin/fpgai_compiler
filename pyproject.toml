@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "fpgai-research"
 version = "0.3.0.dev0"
 description = "Research compiler for architecture-aware FPGA neural-network HLS and bounded source contracts"
 readme = "README.md"
+license = "CC-BY-NC-4.0"
+license-files = ["LICENSE", "NOTICE.md"]
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24,<3"]
 keywords = ["FPGA", "HLS", "compiler", "neural-network acceleration", "intermediate representation", "research"]
