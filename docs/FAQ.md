@@ -45,7 +45,7 @@ The current compiler only produces HLS C++ and research out-of-context implement
 
 ### What permissions apply to the source?
 
-This publicly viewable repository has no operative source-code license. Visibility does not grant general permission to copy, modify, redistribute or commercially deploy copyrighted source. See [Licensing and permissions](LICENSE_DECISION.md).
+The current source is covered, to the extent the licensors hold the relevant rights, by the [FPGAI Academic Public License 1.0](../LICENSE). Independent academic/noncommercial research, source modification and same-licence academic redistribution are permitted; for-profit company R&D and other commercial activity require separate permission, including participation by companies in publicly funded research projects. The licence is **not OSI-approved open source**. Earlier valid PolyForm rights are preserved. See [Licensing and permissions](LICENSE_DECISION.md) and [licence history](LICENSING_HISTORY.md).
 
 ### Can I contribute a new operator?
 
