@@ -18,4 +18,6 @@ For commercial development, distribution beyond the licence terms, or questions 
 
 Earlier [custom academic working terms](ACADEMIC_RESEARCH_LICENSE_PROPOSAL.md) and [standard-licence evaluation](ACADEMIC_RESEARCH_LICENSE_REVIEW_DRAFT.md) are historical planning notes, **not additional licences**. The official operative text is [LICENSE](../LICENSE), not those notes.
 
+**Alternative under review (not operative):** A [more restrictive academic research-only draft](FPGAI_ACADEMIC_RESEARCH_NONCOMMERCIAL_LICENSE_1_0_DRAFT.md) and [licensing comparison](FPGAI_LICENSE_STRATEGY_REVIEW.md) examine exclusions for commercial-sponsored development and public source redistribution. They do **not** amend the existing root PolyForm licence. If approved, new terms must apply to an identified future release, subject to all actual rightsholders' permission and the continuing rights associated with previously licensed copies.
+
 The [rights/history/source-release checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md) and [release-preview workflow](RELEASE_PREVIEW.md) identify technical, security and rights matters that still require separate review. Publishing a standard licence does not itself establish that the original experiments are reproducible, that hardware qualifies, or that a full research artifact is approved.
