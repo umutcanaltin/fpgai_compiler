@@ -1,6 +1,6 @@
 # Research artifact, reproducibility and publication status
 
-**Status: academic research prototype; the first compiler-IR paper is not submission-ready. This document does not authorize a license, public release or redistribution.** The GitHub repository may be publicly viewable, but **no operative source-code license has been published**. Rights to code, generated hardware source, datasets, third-party contributions and underlying institutional work must be confirmed separately; see [Licensing and permissions](LICENSE_DECISION.md), [source-distribution checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md), and [release-preview workflow](RELEASE_PREVIEW.md).
+**Status: academic research prototype; the first compiler-IR paper is not submission-ready.** As of 3 December 2026, the repository contains the [PolyForm Noncommercial License 1.0.0](../LICENSE) for licensable software. **This licensing change does not establish that the GitHub account holds all institutional/contributor/third-party rights, or authorize publication of unpublished datasets, native FPGA records or independent scientific artifacts.** All pre-existing study observations and dated release-status entries below are historical records, not new release approvals. See [Licensing and permissions](LICENSE_DECISION.md), [source-distribution checklist](OPEN_SOURCE_RELEASE_CHECKLIST.md), and [release-preview workflow](RELEASE_PREVIEW.md).
 
 ## Choose the right part of this repository
 
