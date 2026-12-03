@@ -1,191 +1,242 @@
-# FPGAI Academic Research and Noncommercial Source Licence 1.0
+# FPGAI Academic Public Research License 1.0 — proposed terms
 
-> **DRAFT FOR LEGAL AND RIGHTSHOLDER REVIEW — NOT OPERATIVE.**
-> This text is a proposed replacement for a **future** rights-approved release.
-> It does not amend, withdraw or supersede the existing PolyForm Noncommercial
-> 1.0.0 licence on the repository's `main` branch, and it does not grant
-> rights in any code today. This is a bespoke licence, **not an OSI
-> open-source licence and not an SPDX-recognized standard licence**.
+> **DRAFT — NOT AN OPERATIVE SOFTWARE LICENSE.**
+>
+> Prepared for legal, institutional and copyright-holder review. These are
+> proposed terms for a specifically identified **future** release of FPGAI.
+> They do not change the currently published [PolyForm Noncommercial License
+> 1.0.0](../LICENSE), do not confer additional rights now, and cannot revoke
+> rights validly granted on earlier copies. This is a custom *source-available,
+> noncommercial* licence, **not an OSI-approved open-source licence**.
 
-**Version:** 1.0 — proposed 3 December 2026  
-**Actual licensor(s):** [VERIFY RIGHTSHOLDERS / INSTITUTIONAL AUTHORITY]  
-**Covered release and commit:** [IDENTIFY RIGHTS-APPROVED SOFTWARE RELEASE]  
-**Proposed effective date:** [TO BE APPROVED]  
-**Commercial-licensing contact:** [APPROVED CONTACT — DO NOT ASSUME OWNERSHIP]
+**Proposed version:** 1.0 (3 December 2026)  
+**Actual copyright licensor(s):** [VERIFY AND NAME ALL AUTHORISED RIGHTSHOLDERS]  
+**Covered Software and release:** [SPECIFY LICENSED FILES, REPOSITORY TAG AND COMMIT]  
+**Effective date:** [AFTER WRITTEN APPROVAL]  
+**Commercial-licensing contact:** [APPROVED CONTACT DETAILS]
 
-## 1. Covered software and ownership
+## Preamble
 
-"Software" means only original FPGAI Compiler source code, examples,
-associated documentation and modifications expressly identified in the
-rights-approved release and over which the named licensor(s) hold licensing
-authority. The Software does not include third-party libraries, FPGA vendor
-tools or IP, model weights, datasets, private studies, or another person's
-contribution unless those rights holders have authorized its inclusion.
+FPGAI is an academic research compiler. The proposed objective is to
+enable researchers, educators and students to study, execute, improve and
+share FPGAI source code freely **for noncommercial academic purposes**, while
+requiring for-profit entities and commercial product developers to obtain
+a separate commercial licence.
 
-Each contributor and institution retains rights it owns. Nothing in this
-licence grants rights beyond those the named licensor(s) may lawfully grant.
+This model follows the **academic/noncommercial dual-licensing approach** of
+the [OMNeT++ Academic Public License](https://omnetpp.org/intro/license),
+including source-sharing and same-licence requirements for modified versions.
+The wording here is specific to FPGAI and is not the OMNeT++ licence.
 
-## 2. Permitted academic and noncommercial purposes
+## 1. Definitions
 
-"Permitted Research Purpose" means independent, noncommercial scientific
-research, evaluation, reproducibility, benchmarking, classroom instruction,
-student projects, or personal experimentation not directed toward a
-commercial product, paid customer deliverable or production service.
+1. **Software:** The original FPGAI Compiler source code and accompanying
+   files that are expressly identified in the approved release and that
+   the named licensor(s) have authority to license. Excluded third-party
+   materials remain under their own respective terms.
+2. **Derivative Work:** A work that contains copyright-protected material
+   from the Software, whether copied, modified or translated, to the extent
+   it qualifies as a derivative work under applicable copyright law.
+3. **Noncommercial Academic Purpose:** Independent teaching, learning,
+   academic research, scientific validation, reproducibility,
+   benchmarking and personal experimentation that is **not undertaken for
+   commercial product development, production services or paid customer
+   deliverables**.
+4. **For-profit Entity:** A company, incorporated commercial entity,
+   for-profit research institute or consultant using the Software in
+   carrying out its commercial organization or client activities,
+   regardless of whether a particular project is self-, industry-,
+   government- or publicly funded.
+5. **Distribute:** Provide a copy of the Software or a Derivative Work to
+   another party, including by making source code or a compiled copy
+   publicly available.
+6. **Commercial Use:** Any use outside the expressly permitted
+   Noncommercial Academic Purpose, including uses in Section 3.
 
-Employees and students of universities and nonprofit research organizations
-may qualify, including when receiving ordinary salaries or research grants,
-**only if the actual use is for a Permitted Research Purpose**. Merely being
-associated with a university, publishing a paper, or calling a project
-"research" does not make a commercial activity permitted. Funding by a
-commercial sponsor does not by itself determine the answer: a sponsor's
-exclusive rights, proprietary customer deliverable, product-development
-objective or paid implementation work can make the use commercial.
+## 2. Grant for noncommercial academic use
 
-"Commercial Purpose" includes any direct or indirect use in or for:
+Provided that the recipient complies with these conditions, the
+authorised licensor grants a worldwide, no-fee, nonexclusive,
+nontransferable licence to use the covered Software **solely for a
+Noncommercial Academic Purpose**, including:
 
-- A saleable product, commercially deployed hardware or software, or a
-  commercial SaaS/cloud service;
-- Internal research, prototyping, chip or accelerator design, compiler
-  engineering or optimization undertaken **for** a for-profit organization's
-  commercial product or service;
-- Paid consulting, contracted engineering or a confidential or proprietary
-  customer deliverable, even if performed within a university;
-- Integration into a commercial toolchain, production workflow, service,
-  device or customer-facing offering;
-- Development of a commercial competing implementation using, incorporating
-  or modifying the covered Software.
+1. Downloading, examining, installing, compiling and running the Software.
+2. Making and using modified versions for permitted research and teaching.
+3. Running numerical validation, simulations, compiler experiments and
+   noncommercial FPGA design and HLS studies, subject to independent
+   third-party and tool licences.
+4. Sharing and distributing copies, research forks and modified versions
+   **without charging a licence fee**, subject to the source-code,
+   notice and same-licence conditions in Sections 4–5.
+5. Publishing scientific findings, experiments, benchmark results and
+   relevant independently written material, with appropriate research
+   citation and attribution.
 
-Noncommercial, independent research that happens to discuss industrial
-applications is not automatically prohibited; whether a use is permitted
-depends on its actual purpose and obligations. Statutory research exceptions
-and independent rights are not curtailed.
+University staff, students and researchers at nonprofit institutions may
+use the Software for a qualifying Noncommercial Academic Purpose.
+Ordinary salaries, grants or scholarships do not, on their own, make a
+truly independent academic research use commercial. Work done for a
+commercial sponsor's proprietary deliverable or product-development
+programme is **not** permitted merely because it takes place at a university.
 
-## 3. Limited research licence
+## 3. Commercial use requires a separate licence
 
-Subject to these terms, each person or organization using the licensed
-Software solely for a Permitted Research Purpose receives a worldwide,
-non-exclusive, royalty-free, non-transferable, non-sublicensable licence
-limited to that purpose to:
+The research grant **does not authorize** the following uses without
+prior written commercial permission from the relevant rightsholders:
 
-1. Download, examine, store and execute the Software.
-2. Modify the Software and create research-only derivative versions.
-3. Run experiments, compare architectures, and generate source or hardware
-   design artifacts solely for a Permitted Research Purpose, subject to all
-   applicable third-party and vendor licences.
-4. Share original or modified Software with identified collaborators **within
-   the same bona fide noncommercial research project** who agree to these
-   terms and preserve notices.
-5. Publish papers, independently obtained findings, evaluation results,
-   reproducible methods and non-infringing descriptions of experiments.
+- A For-profit Entity's use of the Software in commercial activities,
+  **including its participation in publicly funded, EU-funded or
+  government-funded research projects**;
+- Developing, testing, optimising or integrating commercial FPGA, CPU,
+  GPU, NPU, accelerator, chip, software, SDK, compiler or toolchain
+  products using the Software;
+- Providing paid engineering, design, consulting, cloud compilation,
+  professional services, hosted services or commercial deployment;
+- Undertaking confidential or proprietary customer-contracted work,
+  including university contracts aimed at commercial deliverables;
+- Bundling, selling, sublicensing or licensing the Software or a
+  Derivative Work as a commercial product or part of such a product.
 
-**This grant does not authorize public republication of the Software or a
-modified source repository**, including public forks, package registries,
-source mirrors and redistribution to unrelated third parties. For a public
-research artifact that includes the Software itself, request a separate
-written publication/redistribution permission. Results that contain no
-protectable portion of the Software do not require permission merely
-because they were produced during a permitted experiment.
+**No automatic commercial evaluation period is granted.** The relevant
+rightsholders may separately authorize time-limited evaluation in
+writing. Applicable statutory exceptions and independent rights remain
+unaffected.
 
-## 4. Commercial use and other prohibited activities
+## 4. Copying, public research forks and modification
 
-Except under a separate written licence from every necessary rightsholder,
-a user may not:
+Noncommercial users may reproduce and publicly Distribute unchanged
+copies and modified Software for Noncommercial Academic Purposes, subject
+to all of the following:
 
-- Use or modify the Software for a Commercial Purpose;
-- Incorporate any protectable part of the Software into a commercial
-  compiler, SDK, FPGA design package, silicon product or service;
-- Publicly distribute, sublicense, sell, lease, or offer the Software or a
-  modified version as part of a paid offering or publicly accessible source
-  release;
-- Remove, falsify or obscure the copyright, authorship, licence or
-  third-party notices that accompany the Software;
-- Circumvent the commercial restriction by conducting company R&D,
-  customer-funded product work or contracted commercial development
-  under an academic label.
+1. Include the complete approved licence terms, all copyright notices,
+   author acknowledgements and applicable warranty notices.
+2. Identify files that were materially changed and provide a reasonably
+   visible modification history, including dates.
+3. Make the covered Software and any Derivative Work containing
+   copyright-protected FPGAI material available to recipients **under
+   this same licence and without additional software licence fees**.
+4. Do not impose contractual or technical conditions inconsistent with
+   recipients' rights under this licence for permitted noncommercial use.
+5. Preserve separate third-party licence notices and satisfy obligations
+   for separately licensed components.
 
-A person who wishes to conduct commercial evaluation, integrate the Software
-into an industrial system, distribute a commercial product or provide paid
-services must first obtain separate written permission from the relevant
-rightsholders.
+An independent work that does not contain protectable FPGAI source or
+other licensed material does **not** become a Derivative Work solely
+because it is distributed alongside FPGAI or interoperates through a
+documented interface. Legal review is required for borderline cases.
 
-## 5. Attribution, integrity and academic publication
+This reciprocal requirement supports openly shareable *academic* forks,
+not commercial exploitation. Commercial users still need a separate
+licence even if the source is publicly accessible.
 
-Recipients must retain copyright notices and the complete licence notice
-in every authorized copy, identify material changes they make, and cite the
-Software, its release identifier and associated scholarly publication when
-scientifically relevant. Publications must not misrepresent source-level
-correctness, HLS estimates, routed timing, bitstream qualification or
-physical board measurements. This clause does not require disclosure of
-research data that is separately confidential or ethically restricted.
+## 5. Compiled copies and corresponding source
 
-## 6. Generated outputs, vendor tools and third-party rights
+If a recipient distributes a compiled or executable form containing
+covered FPGAI Software or a Derivative Work for a permitted noncommercial
+purpose, the recipient must also provide recipients access, without a
+source licence fee, to the complete corresponding source code of the
+covered software or work, including applicable build and interface
+files needed to modify the covered portion.
 
-Use of the **Software** to create artifacts must be for a Permitted Research
-Purpose. This licence does not itself claim copyright in independently
-authored, non-derivative output files or impose copyright restrictions
-where no protected part of the Software is used. Conversely, it does not
-grant commercial permission to use a protected portion of the Software
-embedded in any generated artifact.
+The corresponding source may accompany the compiled distribution or be
+made available from an explicitly identified, reasonably accessible
+distribution location, for as long as that distribution is offered.
 
-No AMD/Xilinx Vitis, Vivado, FPGA IP, third-party libraries, datasets or
-model weights are licensed by these terms. The applicable third-party and
-institutional agreements govern those materials.
+This section does **not** compel publication of proprietary third-party
+tools or vendor IP that the distributor lacks rights to provide.
+Where compliance would require unauthorized disclosure of third-party
+material, the compiled derivative should not be distributed.
 
-## 7. Reserved rights, patents and trademarks
+## 6. Generated HLS, RTL, FPGA and other outputs
 
-All rights not expressly granted are reserved to the relevant rightsholders.
-No sublicense, trademark permission, endorsement, or express patent
-licence is granted by this proposal. Legal reviewers should determine
-whether a narrowly scoped noncommercial patent grant is needed to make the
-academic permission practically usable.
+Executing FPGAI for **commercial design or engineering** is Commercial
+Use even if the user does not distribute FPGAI itself.
 
-No user may state or imply that the original authors, collaborators,
-institution or project endorse a derivative or publication.
+A generated HLS/RTL/FPGA artifact is **not automatically a Derivative
+Work** merely because it was created by running a compiler. Whether a
+particular output contains protected FPGAI templates, code or other
+copyrightable material must be assessed separately.
 
-## 8. Breach and termination
+Where an output contains covered protected source, distribution of that
+material requires compliance with the applicable copyright licence and
+any other third-party terms. Independently authored designs and
+scientific findings remain subject to their own ownership and rights.
 
-Subject to applicable law, rights under an authorized future version would
-end if a licensee fails to comply with these conditions and does not cure
-the breach within **30 days** after receiving written notice identifying
-the breach. Deliberate commercial exploitation may be addressed under a
-separate rightsholder-approved termination provision. Termination would
-not extinguish rights arising independently under statute or another valid
-agreement.
+Nothing here sublicenses AMD/Xilinx Vitis, Vivado, FPGA IP blocks,
+datasets, models, model weights, hardware vendor libraries or other
+third-party content.
 
-This section is **provisional** and requires legal review, including the
-effect on collaborators, legally required preservation and research records.
+## 7. Attribution and scientific integrity
 
-## 9. Disclaimer of warranty and liability
+Distributions must retain accurate authorship and copyright notices.
+Academic publications should cite the relevant source release and
+associated scholarly paper when scientifically relevant.
 
-TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, SOFTWARE LICENSED UNDER
-AN APPROVED VERSION OF THESE TERMS WOULD BE PROVIDED "AS IS", WITHOUT
-WARRANTIES OR CONDITIONS, EXPRESS OR IMPLIED. ANY LIMITATION OF LIABILITY
-MUST BE FINALIZED BY AUTHORIZED RIGHTSHOLDERS AND QUALIFIED COUNSEL.
+Users must distinguish functional correctness, source-level contracts,
+C simulation, HLS resource/timing estimates, implementation signoff and
+physical board measurements. This clause does not impose any publication
+approval requirement on independently produced research findings.
 
-## 10. Separate commercial licensing
+## 8. Intellectual property and reserved rights
 
-The relevant rightsholders may negotiate separate commercial licences,
-evaluations, support or commercial redistribution permissions on individually
-agreed terms. This research-only licence would not entitle any recipient
-to a future commercial licence or a particular price.
+The licensor grants only rights it owns or is authorized to license.
+No additional trademark or endorsement rights are granted. A
+noncommercial patent permission, if needed, must be specified in a
+final professionally reviewed version; **no additional patent rights are
+promised by this draft**.
 
-## 11. Earlier licences and future versions
+The licensor(s) may offer separate commercial licences on different
+terms. No licensee receives an entitlement to a commercial licence,
+commercial support, updates or specific pricing.
 
-This proposal is intended, if approved, **only for a clearly identified
-future release**. It does **not** retroactively change permission granted
-to anyone under PolyForm Noncommercial 1.0.0 for earlier versions of
-software already made available under that licence, to the extent those
-rights were validly granted. A further licence cannot remove independently
-obtained rights.
+## 9. Compliance and termination
 
-## 12. Legal completion required before publication
+Subject to mandatory law and final legal review, a recipient that
+breaches the approved licence must cease the noncompliant use.
+The final licence should provide a written notice and cure procedure
+for remediable first-time breaches; recipients that already hold valid
+rights should retain the protection that applicable law and any
+separate agreements require.
 
-A qualified reviewer must finalize the actual licensor identity and
-authority, exact covered files and effective release, noncommercial
-definition, collaborator/public redistribution permissions, third-party and
-institutional ownership, patent grant, liability/termination, mandatory-law
-exceptions, jurisdiction and forum, and enforceability. Then obtain
-all required rights-holder and employer/institution approvals.
+**Final breach, cure, termination, survival and jurisdiction clauses
+remain to be approved by qualified counsel.**
 
-**DO NOT RENAME THIS DRAFT TO `LICENSE` OR MERGE AS AN OPERATIVE GRANT
-UNTIL IT IS APPROVED.**
+## 10. Disclaimer
+
+Any approved release would be provided **AS IS**, without warranties
+to the maximum extent applicable law permits. The eventual limitation
+of liability, dispute resolution and governing-law terms require
+actual licensor and legal approval; this proposal alone is not
+legally complete.
+
+## 11. Earlier licence grants
+
+The repository has already publicly published **PolyForm Noncommercial
+License 1.0.0**. Changing the licence for an identified future version
+does not retroactively revoke rights already validly granted to
+recipients of earlier versions. Nor can a new licence extinguish any
+independent statutory rights or third-party permissions.
+
+## 12. Conditions before adoption
+
+- [ ] Verify copyright ownership of the exact source inventory and
+  obtain all necessary institutional, employer, contributor and
+  third-party permissions, including Radboud if applicable.
+- [ ] Decide whether universities performing industry-contracted work,
+  for-profit project partners and commercially sponsored research are
+  sufficiently distinguished by this definition.
+- [ ] Have qualified counsel review the actual noncommercial grant,
+  reciprocal public research distribution, generated hardware rules,
+  patents, warranty, liability, termination and governing law.
+- [ ] Confirm the rightsholders, authoritative copyright and third-party
+  notices, commercial-licensing contact and approved release/tag.
+- [ ] Audit repository Git history, credentials, confidential information,
+  packaged files, dependencies and embedded vendor material.
+- [ ] Address existing PolyForm recipients and earlier valid grants.
+- [ ] Obtain explicit publication approval; only then adopt a final
+  root `LICENSE` for the authorised future release and update README,
+  NOTICE, source packages and research-paper artifact statement.
+
+**This document is a proposal, not a licence for the current source
+tree. Do not rename or merge it as the operative root LICENSE without
+completing the approval process.**
