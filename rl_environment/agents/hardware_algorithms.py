@@ -20,7 +20,8 @@ from .hardware_agent import (
     _require_torch, torch, Categorical, Beta,
 )
 
-BASELINE_METHODS = ("random", "local_adaptive", "bayes_linear")
+EXTENDED_BASELINES = ("gp_ucb", "parzen_local", "elite_mutation")
+BASELINE_METHODS = ("random", "local_adaptive", "bayes_linear", *EXTENDED_BASELINES)
 NO_CHECKPOINT_METHODS = (*BASELINE_METHODS, "untrained_gnn")
 METHODS = ("actor_critic", "reinforce", "ppo", *NO_CHECKPOINT_METHODS)
 
@@ -273,7 +274,7 @@ class AdaptiveHardwareSearch(RandomHardwarePolicy):
     """
     def __init__(self, *, method: str, seed: int = 101):
         super().__init__(seed=seed)
-        if method not in ("local_adaptive", "bayes_linear"):
+        if method not in BASELINE_METHODS or method == "random":
             raise ValueError("Unknown adaptive search method")
         self.method = method
         self.reset_episode()
@@ -286,6 +287,13 @@ class AdaptiveHardwareSearch(RandomHardwarePolicy):
         self._preferred_clock = None
         self._covariance = None
         self._mean = None
+        self._archive = []
+        self._rejected = set()
+
+    def reject_proposal(self, action):
+        """Exclude an already refused proposal until the next native state."""
+        self._rejected.add(tuple(action))
+        self._pending = None
 
     @staticmethod
     def _utility(qualified, latency):
@@ -313,44 +321,96 @@ class AdaptiveHardwareSearch(RandomHardwarePolicy):
             raise ValueError("Nonfinite source search features")
         return np.clip(x, -10., 10.)
 
+    @staticmethod
+    def _rbf(left, right):
+        # Use fixed, preregistered source-feature metric and unit signal variance.
+        # This is an acquisition model, never a native latency or reward source.
+        left = np.asarray(left, dtype=np.float64)
+        right = np.asarray(right, dtype=np.float64)
+        distance = np.mean((left[:, None, :] - right[None, :, :])**2, axis=-1)
+        return np.exp(-distance / (2 * .5**2))
+
+    def _pool(self, observation, allowed, low, high):
+        pool = []
+        seen = set()
+        for index in allowed:
+            for _ in range(1 if high == low else 4):
+                clock = normalize_clock_period_ns(
+                    float(self.rng.uniform(low, high)), decimals=2)
+                proposal = (int(index), clock)
+                if proposal not in self._rejected and proposal not in seen:
+                    seen.add(proposal)
+                    pool.append(proposal)
+        if not pool:
+            raise RuntimeError("No untried source proposal in bounded classical search pool")
+        return pool
+
+    def _acquisition(self, matrix):
+        x = np.stack([record[0] for record in self._archive])
+        y = np.asarray([record[1] for record in self._archive])
+        if self.method == "gp_ucb":
+            kernel = self._rbf(x, x) + .1 * np.eye(len(x))
+            chol = np.linalg.cholesky(kernel)
+            cross = self._rbf(x, matrix)
+            alpha = np.linalg.solve(chol.T, np.linalg.solve(chol, y - .5))
+            projection = np.linalg.solve(chol, cross)
+            mean = .5 + cross.T @ alpha
+            variance = np.maximum(0., 1. - np.sum(projection**2, axis=0))
+            return mean + 1.5 * np.sqrt(variance)
+        if self.method == "parzen_local":
+            # TPE-style good/bad conditional feature densities. A symmetric
+            # 0.05 prior floor prevents zero-density division. Not Optuna TPE.
+            order = np.argsort(-y, kind="stable")
+            cut = max(1, int(np.ceil(.25*len(y))))
+            if cut >= len(y) or np.ptp(y) == 0:
+                return self.rng.random(len(matrix))
+            good = self._rbf(matrix, x[order[:cut]]).mean(axis=1)
+            bad = self._rbf(matrix, x[order[cut:]]).mean(axis=1)
+            return np.log(.05+good) - np.log(.05+bad)
+        if self.method == "elite_mutation":
+            # Maintain an elite population of observed *proposal contexts*,
+            # not fabricated independently evaluated complete architectures.
+            # Select an elite and mutate its edit/clock neighborhood through
+            # the real current-state action catalog.
+            elite = np.argsort(-y, kind="stable")[:min(4, len(y))]
+            parent = int(self.rng.choice(elite))
+            return self._rbf(matrix, x[parent:parent+1])[:, 0] + .1*self.rng.random(len(matrix))
+        raise ValueError("Unknown acquisition method")
+
     def choose(self, observation):
         allowed = np.flatnonzero(observation["action_mask"])
         if not len(allowed):
             raise ValueError("No source-legal architecture proposals")
         low, high = map(float, observation["clock_bounds_ns"])
         features = observation["action_features"]
+        pool = self._pool(observation, allowed, low, high)
         if self.method == "local_adaptive":
-            # 25% uniform exploration; otherwise favor the best observed edit
-            # class, not its unstable action index, and perturb its clock.
             if self._best is None or self.rng.random() < .25:
-                chosen, clock = super().choose(observation)
+                chosen, clock = pool[int(self.rng.integers(len(pool)))]
             else:
-                preferred = [int(i) for i in allowed if
-                             tuple(features[i][0:4]) + tuple(features[i][5:13])
+                preferred = [p for p in pool if
+                             tuple(features[p[0]][0:4]) + tuple(features[p[0]][5:13])
                              == self._preferred_field]
-                chosen = int(self.rng.choice(preferred or allowed))
-                clock = normalize_clock_period_ns(
+                chosen, clock = (preferred or pool)[int(self.rng.integers(len(preferred or pool)))]
+                proposed = normalize_clock_period_ns(
                     float(np.clip(self.rng.normal(self._preferred_clock,
                                                  (high-low)/8), low, high)),
                     decimals=2)
-        elif self.observations < 2:
-            chosen, clock = super().choose(observation)
+                if (chosen, proposed) not in self._rejected:
+                    clock = proposed
+        elif self.observations < 2 or (self.method == "elite_mutation" and self.rng.random() < .25):
+            chosen, clock = pool[int(self.rng.integers(len(pool)))]
         else:
-            # Bayesian linear regression with unit prior/noise variance.
-            # Thompson sampling draws a single posterior weight vector,
-            # then maximizes predicted utility over a bounded legal pool.
-            # Each clock is continuously sampled before 0.01 ns normalization.
-            weights = self.rng.multivariate_normal(
-                self._mean, self._covariance, check_valid="raise")
-            pool = []
-            clocks_per_edit = 1 if high == low else 4
-            for index in allowed:
-                for _ in range(clocks_per_edit):
-                    clock = normalize_clock_period_ns(
-                        float(self.rng.uniform(low, high)), decimals=2)
-                    pool.append((int(index), clock))
             matrix = np.stack([self._features(observation, i, c) for i, c in pool])
-            chosen, clock = pool[int(np.argmax(matrix @ weights))]
+            if self.method == "bayes_linear":
+                weights = self.rng.multivariate_normal(
+                    self._mean, self._covariance, check_valid="raise")
+                acquisition = matrix @ weights
+            else:
+                acquisition = self._acquisition(matrix)
+            if not np.all(np.isfinite(acquisition)):
+                raise ValueError("Nonfinite classical acquisition")
+            chosen, clock = pool[int(np.argmax(acquisition))]
         x = self._features(observation, chosen, clock)
         field = tuple(features[chosen][0:4]) + tuple(features[chosen][5:13])
         self._pending = ((chosen, clock), x, field)
@@ -382,8 +442,10 @@ class AdaptiveHardwareSearch(RandomHardwarePolicy):
             self._best = latency
             self._preferred_field = field
             self._preferred_clock = action[1]
+        self._archive.append((x.copy(), utility))
         self.observations += 1
         self._pending = None
+        self._rejected.clear()
 
 
 def create_hardware_method(method: str, *, seed: int = 101,

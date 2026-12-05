@@ -16,7 +16,7 @@ from .hardware_campaign import (
     _regular_file, _source_revision, _write_json_new,
 )
 from .hardware_regimes import onnx_structure_sha256
-from ..agents.hardware_algorithms import NO_CHECKPOINT_METHODS
+from ..agents.hardware_algorithms import BASELINE_METHODS, EXTENDED_BASELINES, NO_CHECKPOINT_METHODS
 
 SCHEMA = "fpgai-research/hardware-rl-experiment/v1"
 LEARNED = ("actor_critic", "reinforce", "ppo")
@@ -25,7 +25,7 @@ CONTROLS = ("random", "local_adaptive", "bayes_linear", "untrained_gnn")
 
 def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                clock_regime, reward_mode, reward_reference_ns, ablations,
-               vitis, timeout):
+               vitis, timeout, extended_controls=False):
     if profile not in ("smoke", "full"):
         raise ValueError("Unknown experiment profile")
     if (not seeds or len(set(seeds)) != len(seeds)
@@ -65,7 +65,8 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
     if ablations:
         treatments.extend([("ppo_no_message_passing", "ppo", False, True),
                            ("ppo_no_trial_history", "ppo", True, False)])
-    controls = [(m, m, True, True) for m in CONTROLS]
+    control_methods = (*CONTROLS, *EXTENDED_BASELINES) if extended_controls else CONTROLS
+    controls = [(m, m, True, True) for m in control_methods]
     jobs = []
     for seed in seeds:
         train_ids = {}
@@ -108,12 +109,12 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                 )
                 jobs.append({
                     "id": ident, "root": str(root / ident), "requires": sorted(set(depends)),
-                    "plan": plan, "stochastic_evaluation": method not in
-                    ("random", "local_adaptive", "bayes_linear"),
+                    "plan": plan, "stochastic_evaluation": method not in BASELINE_METHODS,
                 })
     options = dict(profile=profile, seeds=list(seeds), clock_regime=clock_regime,
                    reward_mode=reward_mode, reward_reference_ns=reward_reference_ns,
-                   ablations=ablations, vitis=vitis, timeout=timeout)
+                   ablations=ablations, vitis=vitis, timeout=timeout,
+                   extended_controls=extended_controls)
     counts = {split: sum(j["plan"]["planned_max_original_vitis_calls"]
                         for j in jobs if j["plan"]["split"] == split)
               for split in splits}
@@ -206,6 +207,8 @@ def main(argv=None):
     parser.add_argument("--reward-mode", choices=("best_improvement", "dense_latency"), default="dense_latency")
     parser.add_argument("--reward-reference-ns", type=float, default=10000.)
     parser.add_argument("--ablations", action="store_true")
+    parser.add_argument("--extended-controls", action="store_true",
+                        help="Also include GP-UCB, Parzen local and elite mutation controls")
     parser.add_argument("--vitis", default="vitis_hls")
     parser.add_argument("--timeout", type=int, default=7200)
     mode = parser.add_mutually_exclusive_group()
@@ -248,6 +251,7 @@ def main(argv=None):
                 clock_regime=args.clock_regime, reward_mode=args.reward_mode,
                 reward_reference_ns=args.reward_reference_ns, ablations=args.ablations,
                 vitis=args.vitis, timeout=args.timeout,
+                extended_controls=args.extended_controls,
             )
             preflight = source_preflight(
                 tasks, clock_regime=args.clock_regime, reward_mode=args.reward_mode,

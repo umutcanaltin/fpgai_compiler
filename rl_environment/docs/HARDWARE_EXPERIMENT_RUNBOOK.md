@@ -74,3 +74,7 @@ Example: the four-call PPO smoke training job may be run in two segments.
     fpgai-rl-hardware-experiment --plan-file build/hw12_smoke_plan.json --resume-job s111_ppo_train --authorize-calls 2
 
 Use the exact original plan and source, not a new output directory. Resume only after an independently audited completed prefix, with no orphaned native attempts. A crash inside an episode remains provisional and requires diagnosis; never delete case directories or silently repeat calls. A segment that ends before the full campaign has no completed summary and cannot satisfy experiment dependencies.
+
+## Optional extended classical controls (HW-RL-15)
+
+Add `--extended-controls` to both smoke and full plan creation to include GP-UCB, local Parzen density search and elite proposal-context mutation. These are source-local sequential controls and not a claim of global architecture-space search. The default 40-call smoke remains available; extended smoke costs 52 calls and extended full costs 21,000 (no representation ablations). Inspect the exact preregistered budget.

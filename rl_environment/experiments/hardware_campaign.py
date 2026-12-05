@@ -211,7 +211,7 @@ def campaign_plan(*, tasks, split, method, episodes, calls_per_episode,
         **reward,
         "schema": CAMPAIGN_SCHEMA,
         "method": method,
-        "baseline_adapts_within_episode": method in ("local_adaptive", "bayes_linear"),
+        "baseline_adapts_within_episode": method in BASELINE_METHODS and method != "random",
         "untrained_gnn_control": method == "untrained_gnn",
         "split": split,
         "evaluation": bool(evaluation),
@@ -446,6 +446,8 @@ def _choose_admitted_action(agent, environment, observation, *,
                     or reason.startswith("Repeated complete hardware state")):
                 raise
             rejected += 1
+            if isinstance(agent, AdaptiveHardwareSearch):
+                agent.reject_proposal(action)
             if train:
                 if tape is None:
                     raise RuntimeError("Trainable rejected proposal lacks original policy tape")

@@ -21,7 +21,7 @@ def observation():
     }
 
 
-@pytest.mark.parametrize("name", ["local_adaptive", "bayes_linear"])
+@pytest.mark.parametrize("name", ["local_adaptive", "bayes_linear", "gp_ucb", "parzen_local", "elite_mutation"])
 def test_baseline_deterministic_mask_clock_and_episode_reset(name, monkeypatch):
     a = methods.create_hardware_method(name, seed=123)
     b = methods.create_hardware_method(name, seed=123)
@@ -42,7 +42,7 @@ def test_baseline_deterministic_mask_clock_and_episode_reset(name, monkeypatch):
     assert a.observations == 0 and a._mean is None and a._best is None
 
 
-@pytest.mark.parametrize("name", ["local_adaptive", "bayes_linear"])
+@pytest.mark.parametrize("name", ["local_adaptive", "bayes_linear", "gp_ucb", "parzen_local", "elite_mutation"])
 def test_baseline_cannot_observe_metadata_without_original_gym(name):
     a = methods.create_hardware_method(name, seed=123)
     action = a.choose(observation())
@@ -57,3 +57,19 @@ def test_baseline_utility_does_not_invent_qualified_latency():
     assert methods.AdaptiveHardwareSearch._utility(True, 100.) > methods.AdaptiveHardwareSearch._utility(True, 200.)
     with pytest.raises(ValueError):
         methods.AdaptiveHardwareSearch._utility(False, 100.)
+
+
+@pytest.mark.parametrize("name", ["local_adaptive", "bayes_linear", "gp_ucb", "parzen_local", "elite_mutation"])
+def test_adaptive_controls_exclude_refused_fixed_clock_proposal(name):
+    policy = methods.create_hardware_method(name, seed=111)
+    action = policy.choose(observation())
+    policy.reject_proposal(action)
+    next_action = policy.choose(observation())
+    assert next_action != action
+    assert next_action[0] in (1, 3) and next_action[1] == 14.
+    assert policy.observations == 0
+    policy.reject_proposal(next_action)
+    with pytest.raises(RuntimeError, match="No untried"):
+        policy.choose(observation())
+    policy.reset_episode()
+    assert not policy._rejected and not policy._archive

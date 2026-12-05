@@ -45,3 +45,22 @@ def test_untrained_gnn_not_trainable(tmp_path):
                       episodes=1, calls_per_episode=1, total_authorized_calls=None,
                       seed=111, evaluation=False, checkpoint=None, hidden=64,
                       ppo_epochs=3, ppo_clip=.2)
+
+
+def test_optional_extended_controls_match_heldout_schedule(tmp_path):
+    manifest = make_demo_catalog(tmp_path / "catalog", clock_ns=32.)
+    tasks = read_tasks(manifest.absolute())
+    plan = experiment.build_plan(
+        tasks, tasks_path=manifest, root=tmp_path / "native",
+        source_sha="a"*40, profile="smoke", seeds=[111],
+        clock_regime="fixed", reward_mode="dense_latency",
+        reward_reference_ns=10000., ablations=False,
+        vitis="DO_NOT_CALL_VITIS", timeout=1, extended_controls=True)
+    jobs = {j["id"]: j for j in plan["jobs"]}
+    assert plan["total_native_call_budget"] == 52
+    for name in ("gp_ucb", "parzen_local", "elite_mutation"):
+        control = jobs[f"s111_{name}_validation"]
+        assert control["plan"]["schedule"] == jobs["s111_random_validation"]["plan"]["schedule"]
+        assert control["plan"]["baseline_adapts_within_episode"] is True
+        assert control["plan"]["checkpoint_loaded_for_frozen_evaluation"] is None
+        assert control["stochastic_evaluation"] is False
