@@ -73,3 +73,21 @@ def test_adaptive_controls_exclude_refused_fixed_clock_proposal(name):
         policy.choose(observation())
     policy.reset_episode()
     assert not policy._rejected and not policy._archive
+
+
+def test_bottleneck_coordinate_prefers_reducing_parallelism_under_pressure():
+    from rl_environment.agents.hardware_bottleneck import bottleneck_scores
+    obs = observation()
+    obs["nodes"][1, 1] = 1.
+    obs["nodes"][1, 28] = .2
+    obs["action_features"][3, 23] = .1
+    obs["action_features"][2, 5:13] = 0.
+    obs["action_features"][2, 7] = 1.
+    obs["action_features"][2, 23] = .3
+    obs["action_target_node"][2] = 1
+    audit = {"original_hls_resource_consumed": {"dsp": 9}, "resource_caps": {"dsp": 10},
+             "hls_timing": {"hls_timing_feasible": True}, "gate_failures": []}
+    pool = [(2, 14.), (3, 14.)]
+    assert bottleneck_scores(obs, pool, audit)[1] > bottleneck_scores(obs, pool, audit)[0]
+    audit["original_hls_resource_consumed"]["dsp"] = 1
+    assert bottleneck_scores(obs, pool, audit)[0] > bottleneck_scores(obs, pool, audit)[1]

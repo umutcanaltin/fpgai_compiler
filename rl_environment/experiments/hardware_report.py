@@ -11,6 +11,7 @@ from .hardware_experiment import _rebuild, audit_job, _full_acceptance, _case_to
 from .hardware_campaign import _read_jsonl, _regular_file, _write_json_new
 from ..evaluation.hardware_compare import paired_summary
 from ..evaluation.hardware_statistics import PRIMARY_CONTRASTS, paired_budget_rows, summarize_budget
+from ..evaluation.hardware_pareto import frontier, compare_frontiers
 
 
 def _csv(path, rows):
@@ -195,10 +196,20 @@ def report(saved, output):
     cohorts = {}
     job_index = {j["id"]: j for j in saved["jobs"]}
     budget_rows = []
+    pareto_rows, pareto_pairs = [], []
+    fronts = {}
     for ident, run in runs.items():
         meta = run["metadata"]
         if meta["split"] != "train" and "learning_curve_checkpoint_episodes" not in job_index[ident]:
             cohorts.setdefault((meta["seed"], meta["split"]), []).append(ident)
+            for episode in run["episodes"]:
+                group = run["trials_by_episode"][episode["episode"]]
+                for budget in range(1, len(group)+1):
+                    points = frontier(group[:budget])
+                    fronts[ident, episode["task_id"], budget] = points
+                    pareto_rows.append({"job": ident, "seed": meta["seed"], "split": meta["split"],
+                                        "task_id": episode["task_id"], "budget": budget,
+                                        "frontier_size": len(points), "frontier": points})
     for (seed, split), ids in sorted(cohorts.items()):
         def order(ident):
             method = runs[ident]["metadata"]["method"]
@@ -209,6 +220,13 @@ def report(saved, output):
             pair_rows.extend({**row, "baseline_job": baseline_id, "candidate_job": candidate_id,
                               "seed": seed, "split": split} for row in rows)
             pairs.append({"baseline_job": baseline_id, "candidate_job": candidate_id, **summary})
+            for episode in runs[baseline_id]["episodes"]:
+                task_id = episode["task_id"]
+                for budget in range(1, episode["native_calls"]+1):
+                    pareto_pairs.append({"baseline_job": baseline_id, "candidate_job": candidate_id,
+                                         "seed": seed, "split": split, "task_id": task_id, "budget": budget,
+                                         **compare_frontiers(fronts[baseline_id, task_id, budget],
+                                                             fronts[candidate_id, task_id, budget])})
             def by_task(run):
                 values = {e["task_id"]: run["trials_by_episode"][e["episode"]] for e in run["episodes"]}
                 if len(values) != len(run["episodes"]):
@@ -280,6 +298,8 @@ def report(saved, output):
                "matched_budget_summary_rows": len(curves),
                "secondary_topology_and_family_rows": len(topology_rows),
                "validation_learning_curve": learning_curve,
+               "pareto_frontier_rows": len(pareto_rows), "paired_pareto_coverage_rows": len(pareto_pairs),
+               "registered_secondary_pareto": saved.get("registered_secondary_pareto"),
                "training_costs_included_in_evaluation_call_budget": False,
                "reported_vendor_duration_excludes_python_and_version_probe": True,
                "physical_fpga_measurements": False,
@@ -293,6 +313,8 @@ def report(saved, output):
     _csv(output / "native_costs_by_treatment.csv", costs)
     _csv(output / "heldout_strata.csv", topology_rows)
     _csv(output / "validation_learning_curve.csv", learning_curve)
+    _csv(output / "pareto_frontiers.csv", pareto_rows)
+    _csv(output / "paired_pareto_coverage.csv", pareto_pairs)
     _write_json_new(output / "summary.json", summary)
     return summary
 

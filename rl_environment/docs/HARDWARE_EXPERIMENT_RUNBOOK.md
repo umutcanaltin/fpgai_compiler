@@ -126,3 +126,7 @@ Add `--learning-curve` to a new **full** experiment plan. It freezes the interme
 ## Test isolation and runtime pinning (HW-RL-23)
 
 Before the first test job, independently audit every registered training and validation job across all seeds. The native campaign now records Python, NumPy, ONNX, Gymnasium and PyTorch package versions, machine architecture and CPU thread/deterministic settings, plus exact initial and frozen policy tensor hashes. Keep those runtime settings fixed for native run, resume, and later independent audit. The PPO/untrained comparison refuses mismatched initial tensors. These checks do not establish that optimizer updates reproduce across differing CPUs or software builds.
+
+## Literature-inspired informed baseline and Pareto outputs (HW-RL-24)
+
+Add --bottleneck-control to both smoke and full plans if desired. Base smoke becomes 44 calls; with extended controls and representation ablations it becomes 144 calls (8 × (5 training + 13 validation jobs)). Use the exact plan budget, not an estimate. Full adds 400 calls per seed at default 20/20 heldout tasks. The method is a lightweight pressure-guided coordinate heuristic, not AutoDSE. Report pareto_frontiers.csv and paired_pareto_coverage.csv as secondary descriptive evidence; the primary objective remains constrained qualified HLS-estimated latency.

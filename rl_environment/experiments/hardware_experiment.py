@@ -30,9 +30,11 @@ CONTROLS = ("random", "local_adaptive", "bayes_linear", "untrained_gnn")
 def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                clock_regime, reward_mode, reward_reference_ns, ablations,
                vitis, timeout, extended_controls=False, smoke_plan_file=None,
-               learning_curve=False):
+               learning_curve=False, bottleneck_control=False):
     if profile not in ("smoke", "full"):
         raise ValueError("Unknown experiment profile")
+    if type(bottleneck_control) is not bool:
+        raise ValueError("Explicit Boolean informed-search control required")
     if type(learning_curve) is not bool or (learning_curve and profile != "full"):
         raise ValueError("Intermediate checkpoint learning curves require the full profile")
     if (not seeds or len(set(seeds)) != len(seeds)
@@ -89,6 +91,8 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         treatments.extend([("ppo_no_message_passing", "ppo", False, True),
                            ("ppo_no_trial_history", "ppo", True, False)])
     control_methods = (*CONTROLS, *EXTENDED_BASELINES) if extended_controls else CONTROLS
+    if bottleneck_control:
+        control_methods = (*control_methods, "bottleneck_coordinate")
     controls = [(m, m, True, True) for m in control_methods]
     # Milestones fixed before native work; only final checkpoint enters test.
     milestones = ([train_episodes * numerator // 4 for numerator in (1, 2, 3)]
@@ -167,6 +171,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                    reward_mode=reward_mode, reward_reference_ns=reward_reference_ns,
                    ablations=ablations, vitis=vitis, timeout=timeout,
                    extended_controls=extended_controls, learning_curve=learning_curve,
+                   bottleneck_control=bottleneck_control,
                    smoke_plan_file=str(smoke_path) if smoke_path is not None else None)
     counts = {split: sum(j["plan"]["planned_max_original_vitis_calls"]
                         for j in jobs if j["plan"]["split"] == split)
@@ -183,6 +188,10 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                                                   for split, cohort in splits.items()},
         "root": str(root), "options": options, "jobs": jobs,
         "registered_analysis": analysis_contract(),
+        "registered_secondary_pareto": {"objectives": ["qualified_latency_ns", "lut", "ff", "dsp", "bram_18k", "uram"],
+            "all_minimized": True, "only_qualified_original_trials": True,
+            "scope": "per_heldout_task_seed_budget", "infeasible_has_empty_frontier": True,
+            "hypervolume_computed": False, "training_reward_unchanged": True},
         "test_gate_requires_all_seeds_training_and_validation": profile == "full",
         "registered_learning_curve": {"enabled": learning_curve,
             "split": "validation", "method": "ppo",
@@ -315,7 +324,7 @@ def _full_acceptance(saved, tasks):
     if smoke.get("options", {}).get("profile") != "smoke":
         raise ValueError("Full study requires a distinct smoke profile")
     for key in ("clock_regime", "reward_mode", "reward_reference_ns",
-                "ablations", "extended_controls", "vitis", "timeout"):
+                "ablations", "extended_controls", "bottleneck_control", "vitis", "timeout"):
         if smoke["options"].get(key) != saved["options"].get(key):
             raise ValueError(f"Smoke and full study protocol differ: {key}")
     smoke_tasks = _rebuild(smoke)
@@ -470,6 +479,8 @@ def main(argv=None):
     parser.add_argument("--reward-mode", choices=("best_improvement", "dense_latency"), default="dense_latency")
     parser.add_argument("--reward-reference-ns", type=float, default=10000.)
     parser.add_argument("--ablations", action="store_true")
+    parser.add_argument("--bottleneck-control", action="store_true",
+                        help="Include audited pressure-guided coordinate baseline (not AutoDSE)")
     parser.add_argument("--learning-curve", action="store_true",
                         help="Full profile only: preregister frozen 25/50/75%% PPO validation checkpoints")
     parser.add_argument("--extended-controls", action="store_true",
@@ -531,6 +542,7 @@ def main(argv=None):
                 vitis=args.vitis, timeout=args.timeout,
                 extended_controls=args.extended_controls,
                 smoke_plan_file=args.smoke_plan, learning_curve=args.learning_curve,
+                bottleneck_control=args.bottleneck_control,
             )
             preflight = source_preflight(
                 tasks, clock_regime=args.clock_regime, reward_mode=args.reward_mode,

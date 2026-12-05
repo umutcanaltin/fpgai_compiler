@@ -175,3 +175,15 @@ def test_policy_source_preflight_exercises_real_fresh_policies(tmp_path):
     assert all(p["native_vitis_calls"] == 0 for p in source_task["source_packages"])
     assert all(len(p["testbench_sha256"]) == 64 for p in source_task["source_packages"])
     assert not (tmp_path / "native").exists()
+
+
+def test_optional_bottleneck_control_exact_smoke_budget(tmp_path):
+    manifest = make_demo_catalog(tmp_path / "catalog", clock_ns=32.)
+    plan = experiment.build_plan(read_tasks(manifest), tasks_path=manifest, root=tmp_path / "native",
+        source_sha="a"*40, profile="smoke", seeds=[111], clock_regime="fixed",
+        reward_mode="dense_latency", reward_reference_ns=10000., ablations=False,
+        vitis="DO_NOT_CALL_VITIS", timeout=1, bottleneck_control=True)
+    jobs = {j["id"]: j for j in plan["jobs"]}
+    assert plan["total_native_call_budget"] == 44
+    assert jobs["s111_bottleneck_coordinate_validation"]["plan"]["schedule"] == jobs["s111_random_validation"]["plan"]["schedule"]
+    assert jobs["s111_bottleneck_coordinate_validation"]["plan"]["checkpoint_loaded_for_frozen_evaluation"] is None

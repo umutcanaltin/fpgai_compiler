@@ -15,13 +15,14 @@ from math import isfinite
 import numpy as np
 
 from ..clock_actions import normalize_clock_period_ns
+from .hardware_bottleneck import bottleneck_scores
 from .hardware_agent import (
     HardwareActionTape, HardwareGraphTrainer, verify_original_hardware_step,
     _require_torch, torch, Categorical, Beta,
 )
 
 EXTENDED_BASELINES = ("gp_ucb", "parzen_local", "elite_mutation")
-BASELINE_METHODS = ("random", "local_adaptive", "bayes_linear", *EXTENDED_BASELINES)
+BASELINE_METHODS = ("random", "local_adaptive", "bayes_linear", *EXTENDED_BASELINES, "bottleneck_coordinate")
 NO_CHECKPOINT_METHODS = (*BASELINE_METHODS, "untrained_gnn")
 METHODS = ("actor_critic", "reinforce", "ppo", *NO_CHECKPOINT_METHODS)
 
@@ -289,6 +290,7 @@ class AdaptiveHardwareSearch(RandomHardwarePolicy):
         self._mean = None
         self._archive = []
         self._rejected = set()
+        self._last_native_audit = None
 
     def reject_proposal(self, action):
         """Exclude an already refused proposal until the next native state."""
@@ -384,7 +386,14 @@ class AdaptiveHardwareSearch(RandomHardwarePolicy):
         low, high = map(float, observation["clock_bounds_ns"])
         features = observation["action_features"]
         pool = self._pool(observation, allowed, low, high)
-        if self.method == "local_adaptive":
+        if self.method == "bottleneck_coordinate":
+            if self._last_native_audit is None or self.rng.random() < .25:
+                chosen, clock = pool[int(self.rng.integers(len(pool)))]
+            else:
+                scores = bottleneck_scores(observation, pool, self._last_native_audit)
+                best = np.flatnonzero(scores == scores.max())
+                chosen, clock = pool[int(self.rng.choice(best))]
+        elif self.method == "local_adaptive":
             if self._best is None or self.rng.random() < .25:
                 chosen, clock = pool[int(self.rng.integers(len(pool)))]
             else:
@@ -442,6 +451,9 @@ class AdaptiveHardwareSearch(RandomHardwarePolicy):
             self._best = latency
             self._preferred_field = field
             self._preferred_clock = action[1]
+        if self.method == "bottleneck_coordinate":
+            from copy import deepcopy
+            self._last_native_audit = deepcopy(info["original_vitis_audit"])
         self._archive.append((x.copy(), utility))
         self.observations += 1
         self._pending = None

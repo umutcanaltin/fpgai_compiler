@@ -13,14 +13,14 @@ if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
   exit 2
 fi
 if [[ $# -lt 1 ]]; then
-  echo "Usage: bash scripts/run_hardware_rl_source_gate.sh build/FRESH_PREFIX [--extended-controls] [--ablations]" >&2
+  echo "Usage: bash scripts/run_hardware_rl_source_gate.sh build/FRESH_PREFIX [--extended-controls] [--ablations] [--bottleneck-control]" >&2
   exit 2
 fi
 prefix="$1"
 shift
 for option in "$@"; do
   case "$option" in
-    --extended-controls|--ablations) ;;
+    --extended-controls|--ablations|--bottleneck-control) ;;
     *) echo "Unsupported source gate option: $option" >&2; exit 2 ;;
   esac
 done
