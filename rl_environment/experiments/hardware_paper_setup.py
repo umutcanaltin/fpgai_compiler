@@ -31,10 +31,13 @@ def _hash(path):
 
 def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
           catalog_seed=111, vitis="vitis_hls", timeout=7200,
-          mlp_directory=None, cnn_directory=None, samples_per_task=8):
+          mlp_directory=None, cnn_directory=None, samples_per_task=8,
+          transfer_target=None, external_hls4ml=False):
     from examples.make_hw_rl_benchmark_catalog import make_catalog
     from examples.make_hw_rl_scenario_demo import make_demo_catalog
     from examples.append_hw_rl_trained_mnist import append_mnist
+    if type(external_hls4ml) is not bool or (external_hls4ml and "fixed" not in clock_regimes):
+        raise ValueError("External hls4ml comparison requires fixed clock regime")
     if not clock_regimes or len(set(clock_regimes)) != len(clock_regimes) or not set(clock_regimes) <= {"fixed","search"}:
         raise ValueError("Choose distinct fixed/search clock regimes")
     if len(seeds) < 3 or len(set(seeds)) != len(seeds):
@@ -95,6 +98,17 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
         for plan, check in ((smoke, smoke_check),(full, full_check)):
             if check["native_vitis_calls"] != 0 or Path(plan["root"]).exists():
                 raise RuntimeError("Unexpected native allocation during preparation")
+        supplemental = {}
+        if transfer_target is not None:
+            from .hardware_device_transfer import prepare as prepare_transfer
+            transfer = prepare_transfer(full_file, study/"device_transfer", transfer_target)
+            supplemental["device_transfer"] = {"manifest_sha256":_hash(study/"device_transfer"/"transfer.json"),
+                "target_smoke_calls":transfer["target_smoke_calls"],"target_evaluation_calls":transfer["target_evaluation_calls"]}
+        if external_hls4ml and regime=="fixed":
+            from .hardware_external import prepare as prepare_external
+            external = prepare_external(full_file, study/"external_hls4ml")
+            supplemental["external_hls4ml"] = {"manifest_sha256":_hash(study/"external_hls4ml"/"external.json"),
+                "max_native_calls":external["max_native_calls"],"prepared_native_calls":external["prepared_native_calls"]}
         registrations.append({
             "clock_regime": regime, "smoke_plan": str(smoke_file), "full_plan": str(full_file),
             "smoke_plan_sha256": _hash(smoke_file), "full_plan_sha256": _hash(full_file),
@@ -105,6 +119,7 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
             "full_job_count": len(full["jobs"]), "full_graphs_by_split": full["distinct_graphs_by_split"],
             "separate_reference_native_calls":len(full["registered_followup"]["reference_task_ids"]),
             "separate_max_vivado_calls":full["registered_followup"]["physical_max_vivado_calls"],
+            "supplemental_studies":supplemental,
             "native_launches_authorized": False,
         })
     if _source_revision() != revision or _runtime_identity() != runtime:
@@ -119,6 +134,8 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
               "total_separate_reference_vitis_calls":sum(s["separate_reference_native_calls"] for s in registrations),
               "total_separate_max_vivado_calls":sum(s["separate_max_vivado_calls"] for s in registrations),
               "main_native_budget_excludes_reference_and_vivado":True,
+              "total_separate_transfer_hls_calls":sum(s["supplemental_studies"].get("device_transfer",{}).get("target_smoke_calls",0)+s["supplemental_studies"].get("device_transfer",{}).get("target_evaluation_calls",0) for s in registrations),
+              "total_separate_external_max_hls_calls":sum(s["supplemental_studies"].get("external_hls4ml",{}).get("max_native_calls",0) for s in registrations),
               "native_calls_by_setup":0, "native_training_started":False,
               "fixed_search_separate_studies":True,
               "registered_clock_comparison":clock_comparison_contract(clock_regimes),
@@ -158,6 +175,19 @@ def readiness(root):
                     or {x["task_id"] for x in preflight["tasks"]}!={t.id for t in tasks}):
                 raise ValueError("Incomplete original setup source-preflight receipt")
         _compatible_smoke_plan(plans["full"],_rebuild(plans["full"]))
+        supplements=reg["supplemental_studies"]
+        if "device_transfer" in supplements:
+            from .hardware_device_transfer import load as load_transfer
+            folder=study/"device_transfer"
+            if _hash(folder/"transfer.json")!=supplements["device_transfer"]["manifest_sha256"]:
+                raise ValueError("Original transfer registration changed")
+            load_transfer(folder)
+        if "external_hls4ml" in supplements:
+            from .hardware_external import _load as load_external
+            folder=study/"external_hls4ml"
+            if _hash(folder/"external.json")!=supplements["external_hls4ml"]["manifest_sha256"]:
+                raise ValueError("Original external registration changed")
+            load_external(folder)
         smoke_status=experiment_status(plans["smoke"])
         full_status=experiment_status(plans["full"])
         row={"clock_regime":regime,"smoke_status":smoke_status,"full_status":full_status,
@@ -195,10 +225,12 @@ def main(argv=None):
     p.add_argument("--mlp-directory")
     p.add_argument("--cnn-directory")
     p.add_argument("--samples-per-task",type=int,default=8)
+    p.add_argument("--transfer-target-json")
+    p.add_argument("--external-hls4ml",action="store_true")
     a=p.parse_args(argv)
     try:
         if a.status:
-            if a.seed or a.clock_regime or a.mlp_directory or a.cnn_directory:
+            if a.seed or a.clock_regime or a.mlp_directory or a.cnn_directory or a.transfer_target_json or a.external_hls4ml:
                 raise ValueError("Existing setup status uses pinned inputs")
             result=readiness(a.root)
             print(json.dumps(result,indent=2,sort_keys=True,allow_nan=False))
@@ -207,7 +239,9 @@ def main(argv=None):
                      clock_regimes=a.clock_regime or ("fixed","search"),
                      catalog_seed=a.catalog_seed,vitis=a.vitis,timeout=a.timeout,
                      mlp_directory=a.mlp_directory,cnn_directory=a.cnn_directory,
-                     samples_per_task=a.samples_per_task)
+                     samples_per_task=a.samples_per_task,
+                     transfer_target=json.loads(_regular_file(Path(a.transfer_target_json)).read_text()) if a.transfer_target_json else None,
+                     external_hls4ml=a.external_hls4ml)
         print(json.dumps(result,indent=2,sort_keys=True,allow_nan=False))
         return 0
     except (ValueError,TypeError,KeyError,OSError,RuntimeError) as exc:

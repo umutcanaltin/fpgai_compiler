@@ -391,13 +391,16 @@ def prepare_baseline(*, model_path: str | Path, output_dir: str | Path,
                      layer_reuse: dict[str, int] | None = None,
                      failure_diagnostic_dir: str | Path | None = None,
                      name_config_policy: str = "generated",
-                     layer_controls: dict[str, dict[str, object]] | None = None) -> dict:
+                     layer_controls: dict[str, dict[str, object]] | None = None,
+                     adapt_onnx_names: bool = False) -> dict:
     """Generate a private E1 candidate only, with no CSim, HLS synth or Vivado.
 
     No receipt is published until at least one actual generated C++ source
     exists and its file-set digest is recorded. Failed writes leave no public
     output directory; the original ONNX is never intentionally modified.
     """
+    if type(adapt_onnx_names) is not bool:
+        raise ValueError("Explicit Boolean ONNX metadata adapter policy required")
     if config_granularity not in ("model", "name"):
         raise ValueError("Only model-wide and per-layer-name hls4ml controls are supported")
     if name_config_policy not in ("generated", "reuse-only",
@@ -478,7 +481,7 @@ def prepare_baseline(*, model_path: str | Path, output_dir: str | Path,
     source_model = onnx.load(str(source))
     onnx.checker.check_model(source_model)
     hls4ml_view = None
-    if e0_binding is not None:
+    if e0_binding is not None or adapt_onnx_names:
         source_model, hls4ml_view = annotate_initializer_shapes_for_hls4ml(source_model)
     config = hls4ml.utils.config_from_onnx_model(
         source_model, granularity=config_granularity, default_precision=precision,
