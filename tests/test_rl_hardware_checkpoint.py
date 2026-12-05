@@ -91,3 +91,14 @@ def test_hw05_wrong_algorithm_cannot_restore_optimizer_state(tmp_path):
             other, directory, method="actor_critic",
             source_revision_sha="a"*40,
         )
+
+
+def test_primary_control_initialization_matches_ppo_and_changes_after_update():
+    from rl_environment.experiments.hardware_campaign import _policy_digest
+    ppo = create_hardware_method("ppo", seed=111, hidden=16)
+    untrained = create_hardware_method("untrained_gnn", seed=111, hidden=16)
+    digest = _policy_digest(untrained)
+    assert _policy_digest(ppo) == digest
+    _cpu_optimizer_step_only(ppo)
+    assert _policy_digest(ppo) != digest
+    assert _policy_digest(untrained) == digest

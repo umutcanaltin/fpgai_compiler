@@ -155,6 +155,14 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                     "id": ident, "root": str(root / ident), "requires": sorted(set(depends)),
                     "plan": plan, "stochastic_evaluation": method not in BASELINE_METHODS,
                 })
+    # Seal every seed before any test job can execute. A test job never
+    # unlocks another test job; ordering is still deterministic and acyclic.
+    if profile == "full":
+        development_ids = {j["id"] for j in jobs if j["plan"]["split"] != "test"}
+        for job in jobs:
+            if job["plan"]["split"] == "test":
+                job["requires"] = sorted(development_ids)
+    jobs.sort(key=lambda j: ("train", "validation", "test").index(j["plan"]["split"]))
     options = dict(profile=profile, seeds=list(seeds), clock_regime=clock_regime,
                    reward_mode=reward_mode, reward_reference_ns=reward_reference_ns,
                    ablations=ablations, vitis=vitis, timeout=timeout,
@@ -175,6 +183,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                                                   for split, cohort in splits.items()},
         "root": str(root), "options": options, "jobs": jobs,
         "registered_analysis": analysis_contract(),
+        "test_gate_requires_all_seeds_training_and_validation": profile == "full",
         "registered_learning_curve": {"enabled": learning_curve,
             "split": "validation", "method": "ppo",
             "checkpoint_episodes": ([0, *milestones, train_episodes] if learning_curve else []),
@@ -214,6 +223,11 @@ def audit_job(job, tasks):
     if metadata.get("stochastic_evaluation") is not job["stochastic_evaluation"]:
         raise ValueError("Original job evaluation sampling differs from preregistration")
     count = job.get("learning_curve_checkpoint_episodes")
+    checkpoint = job["plan"]["checkpoint_loaded_for_frozen_evaluation"]
+    if checkpoint is not None:
+        pm = metadata.get("frozen_checkpoint_manifest") or {}
+        if pm.get("seed") != job["plan"]["seed"]:
+            raise ValueError("Original frozen job checkpoint seed differs from preregistration")
     if count is not None:
         pm = metadata.get("frozen_checkpoint_manifest") or {}
         if (pm.get("episode") != count-1 or pm.get("seed") != job["plan"]["seed"]

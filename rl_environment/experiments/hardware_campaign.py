@@ -87,6 +87,41 @@ def _file_hash(path: Path) -> str:
     return sha256(_regular_file(path).read_bytes()).hexdigest()
 
 
+def _policy_digest(agent):
+    """Stable named tensor digest, independent of NPZ container timestamps."""
+    if isinstance(agent, RandomHardwarePolicy):
+        return None
+    digest = sha256()
+    for name, tensor in sorted(agent.policy.state_dict().items()):
+        array = np.ascontiguousarray(tensor.detach().cpu().numpy())
+        if not np.isfinite(array).all():
+            raise ValueError("Nonfinite policy tensor cannot enter original campaign")
+        descriptor = json.dumps([name, array.dtype.str, list(array.shape)],
+                                separators=(",", ":"), ensure_ascii=True).encode()
+        digest.update(len(descriptor).to_bytes(8, "big"))
+        digest.update(descriptor)
+        digest.update(array.tobytes(order="C"))
+    return digest.hexdigest()
+
+
+def _runtime_identity():
+    """Record the numerical execution environment; never infer GPU results."""
+    import platform
+    from importlib.metadata import version, PackageNotFoundError
+    from ..agents.hardware_agent import torch
+    versions = {}
+    for package in ("numpy", "onnx", "gymnasium", "torch"):
+        try:
+            versions[package] = version(package)
+        except PackageNotFoundError:
+            versions[package] = None
+    return {"python": platform.python_version(), "machine": platform.machine(),
+            "packages": versions, "policy_device": "cpu",
+            "torch_threads": torch.get_num_threads() if torch is not None else None,
+            "torch_interop_threads": torch.get_num_interop_threads() if torch is not None else None,
+            "torch_deterministic_algorithms": torch.are_deterministic_algorithms_enabled() if torch is not None else None}
+
+
 def read_tasks(path: str | Path) -> tuple[HardwareTask, ...]:
     """Validate immutable task inputs and prohibit train/heldout overlap."""
     source = _regular_file(Path(path).expanduser().absolute(), max_bytes=1_000_000)
@@ -721,6 +756,7 @@ def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
         message_passing=plan["message_passing"],
         use_trial_history=plan["trial_history"],
     )
+    initial_policy_sha256 = _policy_digest(agent)
     training_graphs = ({t.id: onnx_structure_sha256(t.onnx) for t in tasks if t.split == "train"}
                        if not plan["evaluation"] and plan["method"] not in NO_CHECKPOINT_METHODS else None)
     checkpoint_manifest = None
@@ -731,8 +767,14 @@ def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
         _validate_frozen_checkpoint(
             checkpoint_manifest, plan=plan, schedule=schedule, source_rev=source_rev,
         )
+    frozen_policy_sha256 = _policy_digest(agent) if plan["evaluation"] else None
+    if checkpoint_manifest is not None and checkpoint_manifest.get("initial_policy_sha256") != initial_policy_sha256:
+        raise ValueError("Frozen checkpoint does not match registered policy initialization")
     metadata = {
         **plan, "source_only_plan": False, "native_execution_authorized": True,
+        "runtime_identity": _runtime_identity(),
+        "initial_policy_sha256": initial_policy_sha256,
+        "frozen_policy_sha256": frozen_policy_sha256,
         "source_revision_sha": source_rev, "original_cases_private": True,
         "task_definitions": [task.metadata() for task in tasks],
         "training_checkpoint_resume_supported": True,
@@ -869,6 +911,8 @@ def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
         if (not plan["evaluation"]
                 and isinstance(agent, HardwareEpisodicTrainer)):
             gradient_receipt = agent.finish_episode(complete=True)
+        if plan["evaluation"] and _policy_digest(agent) != frozen_policy_sha256:
+            raise RuntimeError("Frozen evaluation changed policy tensors")
         export = None
         optimizer_snapshot = None
         checkpoint_hashes = None
@@ -881,6 +925,8 @@ def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
                 "algorithm": plan["method"],
                 "task_manifest_provenance": [x.metadata() for x in tasks],
                 "training_graph_sha256_by_task": training_graphs,
+                "initial_policy_sha256": initial_policy_sha256,
+                "runtime_identity": metadata["runtime_identity"],
                 "learning_mode": "online_original_hls",
                 "reward_mode": plan.get("reward_mode", "best_improvement"),
                 "reward_reference_ns": plan.get(
@@ -1006,6 +1052,21 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
     if metadata["stochastic_evaluation"] and not metadata["evaluation"]:
         raise ValueError("Invalid campaign evaluation sampling mode")
     task_index = {t.id: t for t in tasks}
+    runtime = metadata.get("runtime_identity")
+    if not isinstance(runtime, dict) or runtime.get("policy_device") != "cpu":
+        raise ValueError("Original campaign lacks numerical runtime identity")
+    # Independent replay on the same recorded numerical runtime verifies
+    # the deterministic initialization and frozen checkpoint tensors. A
+    # different runtime may parse HLS artifacts but cannot certify this study.
+    if runtime != _runtime_identity():
+        raise ValueError("Original numerical runtime differs from campaign; restore pinned dependencies/thread settings")
+    verification_agent = create_hardware_method(
+        metadata["method"], seed=metadata["seed"], hidden=metadata["hidden"],
+        ppo_epochs=metadata["ppo_epochs"] or 3, ppo_clip=metadata["ppo_clip"] or .2,
+        message_passing=metadata["message_passing"], use_trial_history=metadata["trial_history"])
+    initial_digest = _policy_digest(verification_agent)
+    if initial_digest != metadata.get("initial_policy_sha256"):
+        raise ValueError("Original seeded policy initialization does not reproduce")
     if checkpoint is not None:
         directory_checkpoint = Path(checkpoint)
         manifest = json.loads(_regular_file(directory_checkpoint / "manifest.json").read_text())
@@ -1018,8 +1079,15 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
             schedule=tuple(task_index[k] for k in metadata["schedule"]),
             source_rev=metadata["source_revision_sha"],
         )
+        if manifest.get("initial_policy_sha256") != initial_digest:
+            raise ValueError("Original frozen checkpoint initialization differs")
+        verification_agent.load_private(checkpoint, load_optimizer=False)
     elif metadata.get("frozen_checkpoint_manifest") is not None:
         raise ValueError("Unexpected frozen checkpoint provenance")
+    frozen_digest = _policy_digest(verification_agent) if metadata["evaluation"] else None
+    if frozen_digest != metadata.get("frozen_policy_sha256"):
+        raise ValueError("Frozen policy tensor digest differs from original evaluation")
+    del verification_agent
     validated_regime = validate_experiment_regimes(
         tuple(task_index[k] for k in metadata["schedule"]),
         network_regime=metadata.get("network_regime", "auto"),
@@ -1235,6 +1303,8 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
                     or pm.get("task_manifest_provenance") != metadata["task_definitions"]
                     or pm.get("training_graph_sha256_by_task") != training_graphs
                     or pm.get("online_updates") != expected_updates
+                    or pm.get("initial_policy_sha256") != initial_digest
+                    or pm.get("runtime_identity") != runtime
                     or tm.get("source_revision_sha") != metadata["source_revision_sha"]
                     or tm.get("algorithm") != metadata["method"]
                     or tm.get("updates") != pm.get("online_updates")):

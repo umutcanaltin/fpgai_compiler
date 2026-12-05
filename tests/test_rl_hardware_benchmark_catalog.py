@@ -140,3 +140,33 @@ def test_learning_curve_report_missing_jobs_is_not_zero_performance(tmp_path):
     assert ppo["planned_learning_curve_calls"] == 600
     assert ppo["planned_validation_calls"] == 800
     assert ppo["audited_learning_curve_calls"] == 0
+
+
+def test_all_development_seeds_precede_any_test_job(tmp_path):
+    manifest = make_catalog(tmp_path / "catalog")
+    tasks = read_tasks(manifest)
+    plan = build_plan(tasks, tasks_path=manifest, root=tmp_path / "native",
+                      source_sha="a"*40, profile="full", seeds=[111,222,333],
+                      clock_regime="fixed", reward_mode="dense_latency",
+                      reward_reference_ns=10000., ablations=False,
+                      vitis="DO_NOT_CALL_VITIS", timeout=1, learning_curve=True)
+    development = {j["id"] for j in plan["jobs"] if j["plan"]["split"] != "test"}
+    earlier = set()
+    for job in plan["jobs"]:
+        assert set(job["requires"]) <= earlier
+        if job["plan"]["split"] == "test":
+            assert set(job["requires"]) == development
+        earlier.add(job["id"])
+
+
+def test_primary_comparison_rejects_mismatched_initialization():
+    runtime = {"policy_device": "cpu"}
+    base = {"metadata": {"runtime_identity": runtime, "method": "untrained_gnn",
+                         "initial_policy_sha256": "a"*64}}
+    candidate = {"metadata": {"runtime_identity": runtime, "method": "ppo",
+                              "message_passing": True, "trial_history": True,
+                              "initial_policy_sha256": "a"*64}}
+    hardware_report._verify_matched_initialization(base, candidate)
+    candidate["metadata"]["initial_policy_sha256"] = "b"*64
+    with pytest.raises(ValueError, match="identical seeded"):
+        hardware_report._verify_matched_initialization(base, candidate)

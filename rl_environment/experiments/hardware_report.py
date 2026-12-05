@@ -80,6 +80,17 @@ def _cost_rows(saved, runs):
     return list(cohorts.values())
 
 
+def _verify_matched_initialization(a, b):
+    """Primary learned-vs-untrained contrast starts from identical tensors."""
+    ma, mb = a["metadata"], b["metadata"]
+    if ma["runtime_identity"] != mb["runtime_identity"]:
+        raise ValueError("Paired jobs used differing numerical runtime settings")
+    if ma["method"] == "untrained_gnn" and mb["method"] == "ppo" and mb["message_passing"] and mb["trial_history"]:
+        digest = ma.get("initial_policy_sha256")
+        if not isinstance(digest, str) or len(digest) != 64 or digest != mb.get("initial_policy_sha256"):
+            raise ValueError("Trained PPO and untrained GNN did not start from identical seeded tensors")
+
+
 def _learning_curve_rows(saved, runs, tasks):
     registration = saved.get("registered_learning_curve", {})
     if not registration.get("enabled"):
@@ -102,6 +113,7 @@ def _learning_curve_rows(saved, runs, tasks):
                 continue
             a, b = runs[baseline], runs[candidate]
             if count != 0:
+                _verify_matched_initialization(a, b)
                 paired_summary(a, b)
             calls = b["metadata"]["original_vitis_calls_per_episode"]
             pairs.extend(x for x in paired_budget_rows(
@@ -192,6 +204,7 @@ def report(saved, output):
             method = runs[ident]["metadata"]["method"]
             return (0 if method == "random" else 1 if method in NO_CHECKPOINT_METHODS else 2, ident)
         for baseline_id, candidate_id in combinations(sorted(ids, key=order), 2):
+            _verify_matched_initialization(runs[baseline_id], runs[candidate_id])
             rows, summary = paired_summary(runs[baseline_id], runs[candidate_id])
             pair_rows.extend({**row, "baseline_job": baseline_id, "candidate_job": candidate_id,
                               "seed": seed, "split": split} for row in rows)

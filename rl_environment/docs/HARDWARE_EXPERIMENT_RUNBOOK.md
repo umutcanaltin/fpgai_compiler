@@ -122,3 +122,7 @@ This produces the same 100/20/20 graph counts and nominal native call budgets, n
 ## Prospective PPO learning curves (HW-RL-22)
 
 Add `--learning-curve` to a new **full** experiment plan. It freezes the intermediate 25/50/75% training checkpoints before inspecting validation outcomes, requires completed training, and evaluates each on the same validation graphs and per-episode call budget as the final PPO and untrained GNN. This adds 600 calls per seed for the default cohort. Only final PPO is evaluated on test. Report `validation_learning_curve.csv` against completed training calls per seed; `native_costs_by_treatment.csv` includes the intermediate validation cost. These are exploratory validation curves; never pick a checkpoint using them within the registered study.
+
+## Test isolation and runtime pinning (HW-RL-23)
+
+Before the first test job, independently audit every registered training and validation job across all seeds. The native campaign now records Python, NumPy, ONNX, Gymnasium and PyTorch package versions, machine architecture and CPU thread/deterministic settings, plus exact initial and frozen policy tensor hashes. Keep those runtime settings fixed for native run, resume, and later independent audit. The PPO/untrained comparison refuses mismatched initial tensors. These checks do not establish that optimizer updates reproduce across differing CPUs or software builds.
