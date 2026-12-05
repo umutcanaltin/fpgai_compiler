@@ -1,4 +1,4 @@
-"""Preregister matched hardware RL experiments; run exactly one authorized job.
+"""Preregister matched hardware RL experiments and explicitly authorized foreground runs.
 
 No scheduler, implicit native calls, proxy reward, or automatic resume.
 Every job uses the canonical hardware_campaign runner and independent replay.
@@ -441,7 +441,12 @@ def experiment_status(saved):
         rows.append({"id": job["id"], "status": state,
                      "planned_native_calls": job["plan"]["planned_max_original_vitis_calls"],
                      "requires": job["requires"]})
+    by_id = {j["id"]: j for j in saved["jobs"]}
+    phase_budgets = {split: sum(row["planned_native_calls"] for row in rows
+                       if row["status"] == "NOT_RUN" and by_id[row["id"]]["plan"]["split"] == split)
+                     for split in ("train", "validation", "test")}
     return {"source_revision_sha": saved["source_revision_sha"], "jobs": rows,
+            "fresh_native_calls_by_phase": phase_budgets,
             "fresh_job_native_calls": sum(j["planned_native_calls"] for j in rows
                                            if j["status"] == "NOT_RUN"),
             "native_calls_by_status": 0, "completed_summaries_are_not_audit": True}
@@ -485,6 +490,67 @@ def run_smoke(saved, authorized_calls):
             "acceptance": acceptance}
 
 
+def run_phase(saved, phase, authorized_calls):
+    """Run only fresh jobs of one full-study phase, with exact budget.
+
+    All earlier phases must be independently complete before starting.
+    Existing partial roots require explicit single-job resume. No scheduling,
+    implicit retry, phase chaining, test-driven selection or background work.
+    """
+    tasks = _rebuild(saved)
+    phases = ("train", "validation", "test")
+    if saved["options"]["profile"] != "full" or phase not in phases:
+        raise ValueError("Phase execution requires a full plan and explicit phase")
+    order = phases.index(phase)
+    jobs = saved["jobs"]
+    current = [j for j in jobs if j["plan"]["split"] == phase]
+    if not current:
+        raise ValueError("Selected phase contains no registered jobs")
+    predecessors = [j for j in jobs if phases.index(j["plan"]["split"]) < order]
+    pending, completed = [], []
+    for job in current:
+        root = Path(job["root"])
+        if root.is_symlink():
+            raise ValueError("Unsafe existing phase job root")
+        if not root.exists():
+            pending.append(job)
+        elif (root / "summary.json").is_file() and not (root / "summary.json").is_symlink():
+            completed.append(job)
+        else:
+            raise ValueError(f"Existing incomplete job {job['id']}; explicitly audit/resume before phase")
+    expected = sum(j["plan"]["planned_max_original_vitis_calls"] for j in pending)
+    if type(authorized_calls) is not int or authorized_calls != expected:
+        raise ValueError(f"Exact remaining fresh {phase} authorization required: {expected} original Vitis calls")
+    # Reject blocked predecessors before *any* original calls, including
+    # classical validation jobs without an individual training dependency.
+    acceptance = _full_acceptance(saved, tasks)
+    audited = set()
+    for job in predecessors + completed:
+        if not Path(job["root"]).is_dir() or Path(job["root"]).is_symlink():
+            raise ValueError(f"Earlier or completed phase job missing: {job['id']}")
+        if not set(job["requires"]) <= audited:
+            raise ValueError(f"Prerequisite audit missing for {job['id']}")
+        receipt = audit_job(job, tasks)
+        if receipt["status"] != "AUDITED_COMPLETE":
+            raise ValueError(f"Phase prerequisite not independently complete: {job['id']}")
+        if _case_tool_identity(_read_jsonl(Path(job["root"]) / "trials.jsonl")) != acceptance["tool_identity"]:
+            raise ValueError("Phase prerequisite original Vitis identity differs from smoke")
+        audited.add(job["id"])
+    launched = []
+    for job in pending:
+        if not set(job["requires"]) <= audited:
+            raise ValueError(f"Prerequisite audit missing for {job['id']}")
+        receipt = execute_job(saved, job["id"], job["plan"]["planned_max_original_vitis_calls"])
+        if receipt["independent_audit"]["status"] != "AUDITED_COMPLETE":
+            raise RuntimeError(f"Phase job {job['id']} did not independently complete")
+        launched.append(job["id"])
+        audited.add(job["id"])
+    return {"status": "AUDITED_PHASE_COMPLETE", "phase": phase,
+            "previously_completed_jobs": [j["id"] for j in completed],
+            "newly_completed_jobs": launched, "authorized_additional_calls": expected,
+            "other_phases_launched": False, "automatic_resume": False}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tasks")
@@ -513,6 +579,8 @@ def main(argv=None):
     mode.add_argument("--acceptance", action="store_true", help="Read-only audit of all original smoke jobs")
     mode.add_argument("--status", action="store_true", help="Read-only job inventory and fresh-job call budget")
     mode.add_argument("--run-smoke", action="store_true", help="Run remaining fresh smoke jobs in foreground with exact aggregate authorization")
+    mode.add_argument("--run-phase", choices=("train", "validation", "test"),
+                      help="Run one full-study phase in foreground with exact remaining fresh call budget")
     mode.add_argument("--resume-job", help="Continue ONE job from an independently audited episode boundary")
     parser.add_argument("--stop-after-episodes", type=int)
     parser.add_argument("--authorize-calls", type=int)
@@ -521,7 +589,7 @@ def main(argv=None):
         path = Path(args.plan_file).expanduser().absolute()
         if args.stop_after_episodes is not None and not (args.run_job or args.resume_job):
             raise ValueError("Segment size requires run/resume job")
-        if args.run_job or args.audit_job or args.resume_job or args.acceptance or args.status or args.run_smoke:
+        if args.run_job or args.audit_job or args.resume_job or args.acceptance or args.status or args.run_smoke or args.run_phase:
             saved = json.loads(_regular_file(path).read_text())
             if args.tasks or args.root or args.smoke_plan:
                 raise ValueError("Existing plan pins original manifest, root and smoke reference")
@@ -531,6 +599,8 @@ def main(argv=None):
                                      stop_after_episodes=args.stop_after_episodes)
             elif args.run_smoke:
                 result = run_smoke(saved, args.authorize_calls)
+            elif args.run_phase:
+                result = run_phase(saved, args.run_phase, args.authorize_calls)
             elif args.status:
                 if args.authorize_calls is not None:
                     raise ValueError("Read-only status needs no native call authorization")

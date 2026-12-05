@@ -187,3 +187,63 @@ def test_optional_bottleneck_control_exact_smoke_budget(tmp_path):
     assert plan["total_native_call_budget"] == 44
     assert jobs["s111_bottleneck_coordinate_validation"]["plan"]["schedule"] == jobs["s111_random_validation"]["plan"]["schedule"]
     assert jobs["s111_bottleneck_coordinate_validation"]["plan"]["checkpoint_loaded_for_frozen_evaluation"] is None
+
+
+def test_full_phase_exact_budget_and_no_implicit_retry(tmp_path, monkeypatch):
+    def job(name, split, requires=()):
+        return {"id":name,"root":str(tmp_path/name),"requires":list(requires),
+                "plan":{"split":split,"planned_max_original_vitis_calls":2}}
+    saved = {"options":{"profile":"full"},"source_revision_sha":"a"*40,
+             "jobs":[job("train_a","train"),job("train_b","train"),
+                     job("val","validation",("train_a",)),
+                     job("test","test",("train_a","train_b","val"))]}
+    monkeypatch.setattr(experiment,"_rebuild",lambda _: ())
+    monkeypatch.setattr(experiment,"_full_acceptance",lambda *a: {"tool_identity":{"exe":"fixture"}})
+    launched=[]
+    def execute(_saved, ident, calls):
+        launched.append((ident,calls))
+        return {"independent_audit":{"status":"AUDITED_COMPLETE"}}
+    monkeypatch.setattr(experiment,"execute_job",execute)
+    assert experiment.experiment_status(saved)["fresh_native_calls_by_phase"] == {"train":4,"validation":2,"test":2}
+    with pytest.raises(ValueError,match="4 original Vitis calls"):
+        experiment.run_phase(saved,"train",3)
+    with pytest.raises(ValueError,match="Earlier or completed phase job missing"):
+        experiment.run_phase(saved,"validation",2)
+    assert not launched
+    (tmp_path/"train_b").mkdir()
+    with pytest.raises(ValueError,match="Existing incomplete job"):
+        experiment.run_phase(saved,"train",2)
+    assert not launched
+    (tmp_path/"train_b").rmdir()
+    result=experiment.run_phase(saved,"train",4)
+    assert launched == [("train_a",2),("train_b",2)]
+    assert result["other_phases_launched"] is False
+    assert result["status"] == "AUDITED_PHASE_COMPLETE"
+
+
+def test_full_phase_reuses_only_independently_audited_completed_jobs(tmp_path, monkeypatch):
+    def job(name, split, deps=()):
+        return {"id":name,"root":str(tmp_path/name),"requires":list(deps),
+                "plan":{"split":split,"planned_max_original_vitis_calls":2}}
+    a,b,c=job("train","train"),job("val_a","validation",("train",)),job("val_b","validation")
+    saved={"options":{"profile":"full"},"jobs":[a,b,c]}
+    for j in (a,b):
+        root=Path(j["root"]);root.mkdir()
+        (root/"summary.json").write_text("{}")
+    monkeypatch.setattr(experiment,"_rebuild",lambda _: ())
+    monkeypatch.setattr(experiment,"_full_acceptance",lambda *a: {"tool_identity":{"exe":"fixture"}})
+    monkeypatch.setattr(experiment,"_read_jsonl",lambda *a: [])
+    monkeypatch.setattr(experiment,"_case_tool_identity",lambda _: {"exe":"fixture"})
+    audited,launched=[],[]
+    def audit(job,tasks):
+        audited.append(job["id"])
+        return {"status":"AUDITED_COMPLETE"}
+    monkeypatch.setattr(experiment,"audit_job",audit)
+    def execute(_saved,ident,calls):
+        launched.append((ident,calls))
+        return {"independent_audit":{"status":"AUDITED_COMPLETE"}}
+    monkeypatch.setattr(experiment,"execute_job",execute)
+    out=experiment.run_phase(saved,"validation",2)
+    assert audited==["train","val_a"]
+    assert launched==[("val_b",2)]
+    assert out["previously_completed_jobs"]==["val_a"]

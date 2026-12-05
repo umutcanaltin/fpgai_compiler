@@ -1,3 +1,5 @@
+**2026-12-05 HW-RL-26/27:** Source-derived contract features are not physical QoR. Keep the matched feature-masking ablation and tensor/runtime provenance. Native phase execution requires exact fresh foreground budget and independently audited earlier phases, no hidden retries or background launches.
+
 **2026-12-05 HW-RL-24:** Literature-inspired controls are not external algorithm reproductions. Preserve native budgets and qualification; secondary Pareto analysis never changes the latency-only reward or implies physical measurements.
 
 **2026-12-05 HW-RL-20:** Freeze analysis endpoints at plan creation. Use complete matched seed/task rectangles, preserve censoring, report learning cost separately and avoid treating individual synthesis calls or repeated seed evaluations of the same graph as independent tasks. No claims of significance or hardware speedup before evidence.

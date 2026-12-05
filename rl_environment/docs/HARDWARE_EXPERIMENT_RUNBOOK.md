@@ -142,3 +142,12 @@ Use build/hw25_application/tasks.json in a fresh full plan. The exact plan budge
 ## Compiler contract observation ablation (HW-RL-26)
 
 Add --contract-ablation to both fresh smoke and full plans. PPO without compiler contract features masks only the added tensor lifetime and lowered tiling columns, while keeping operator type features, mapping requests and graph message passing. Source-stage ordinals are not cycles or physical memory allocation. Default full budget increases by 1,400 native calls per seed at 100/20/20 graphs; base smoke by 8 calls (extended smoke by 16). Inspect exact plan budget. No native calls during preparation. Workstation validation pending.
+
+## Foreground training phases (HW-RL-27)
+
+After the exact same-source smoke has been audited and a fresh full plan has passed source preflight, inspect --status for fresh_native_calls_by_phase. Run each phase separately with its explicit remaining integer budget:
+
+    fpgai-rl-hardware-experiment --plan-file build/full_plan.json --status
+    fpgai-rl-hardware-experiment --plan-file build/full_plan.json --run-phase train --authorize-calls <EXACT_FRESH_TRAIN_CALLS>
+
+Only after complete independent audit of training, use --run-phase validation, then after all development audits --run-phase test. Every launch is foreground, no implicit retries, and an interrupted job must be audited/resumed individually. Completed phases never silently rerun. The reported fresh-call budget excludes incomplete roots; it does not authorize them. No native calls by status or planning.
