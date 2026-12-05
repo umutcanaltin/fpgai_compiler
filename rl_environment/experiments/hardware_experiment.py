@@ -29,9 +29,12 @@ CONTROLS = ("random", "local_adaptive", "bayes_linear", "untrained_gnn")
 
 def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                clock_regime, reward_mode, reward_reference_ns, ablations,
-               vitis, timeout, extended_controls=False, smoke_plan_file=None):
+               vitis, timeout, extended_controls=False, smoke_plan_file=None,
+               learning_curve=False):
     if profile not in ("smoke", "full"):
         raise ValueError("Unknown experiment profile")
+    if type(learning_curve) is not bool or (learning_curve and profile != "full"):
+        raise ValueError("Intermediate checkpoint learning curves require the full profile")
     if (not seeds or len(set(seeds)) != len(seeds)
             or any(type(s) is not int or not 0 <= s <= 2**31 for s in seeds)):
         raise ValueError("Unique explicit bounded seeds required")
@@ -87,6 +90,9 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                            ("ppo_no_trial_history", "ppo", True, False)])
     control_methods = (*CONTROLS, *EXTENDED_BASELINES) if extended_controls else CONTROLS
     controls = [(m, m, True, True) for m in control_methods]
+    # Milestones fixed before native work; only final checkpoint enters test.
+    milestones = ([train_episodes * numerator // 4 for numerator in (1, 2, 3)]
+                  if learning_curve else [])
     jobs = []
     for seed in seeds:
         train_ids = {}
@@ -106,6 +112,24 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                          "plan": plan, "stochastic_evaluation": False})
         validation_ids = []
         for split in (("validation",) if profile == "smoke" else ("validation", "test")):
+            if split == "test":
+                for count in milestones:
+                    label = f"ppo_checkpoint_{count:04d}"
+                    training_id = train_ids["ppo"]
+                    ident = f"s{seed}_{label}_validation"
+                    checkpoint = str(root / training_id / "checkpoints" / f"episode_{count-1:06d}")
+                    plan = campaign_plan(
+                        tasks=tasks, split="validation", method="ppo",
+                        episodes=len(splits["validation"]), calls_per_episode=calls,
+                        total_authorized_calls=None, seed=seed, evaluation=True,
+                        checkpoint=checkpoint, hidden=64, ppo_epochs=3, ppo_clip=.2,
+                        network_regime="cross_family", clock_regime=clock_regime,
+                        reward_mode=reward_mode, reward_reference_ns=reward_reference_ns)
+                    jobs.append({"id": ident, "root": str(root / ident),
+                                 "requires": [training_id], "plan": plan,
+                                 "stochastic_evaluation": True,
+                                 "learning_curve_checkpoint_episodes": count})
+                    validation_ids.append(ident)
             for label, method, mp, history in treatments + controls:
                 ident = f"s{seed}_{label}_{split}"
                 checkpoint = None
@@ -134,7 +158,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
     options = dict(profile=profile, seeds=list(seeds), clock_regime=clock_regime,
                    reward_mode=reward_mode, reward_reference_ns=reward_reference_ns,
                    ablations=ablations, vitis=vitis, timeout=timeout,
-                   extended_controls=extended_controls,
+                   extended_controls=extended_controls, learning_curve=learning_curve,
                    smoke_plan_file=str(smoke_path) if smoke_path is not None else None)
     counts = {split: sum(j["plan"]["planned_max_original_vitis_calls"]
                         for j in jobs if j["plan"]["split"] == split)
@@ -151,6 +175,12 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                                                   for split, cohort in splits.items()},
         "root": str(root), "options": options, "jobs": jobs,
         "registered_analysis": analysis_contract(),
+        "registered_learning_curve": {"enabled": learning_curve,
+            "split": "validation", "method": "ppo",
+            "checkpoint_episodes": ([0, *milestones, train_episodes] if learning_curve else []),
+            "fixed_final_checkpoint_only_on_test": True,
+            "native_calls_for_intermediate_evaluation": len(seeds) * len(milestones) * len(splits["validation"]) * calls,
+            "not_used_for_checkpoint_selection": True},
         "smoke_plan_sha256": smoke_hash,
         "full_native_execution_requires_accepted_smoke": profile == "full",
         "distinct_graphs_by_split": {k: len(v) for k, v in split_hashes.items()},
@@ -183,6 +213,12 @@ def audit_job(job, tasks):
             raise ValueError(f"Original job differs from preregistration: {job['id']} / {key}")
     if metadata.get("stochastic_evaluation") is not job["stochastic_evaluation"]:
         raise ValueError("Original job evaluation sampling differs from preregistration")
+    count = job.get("learning_curve_checkpoint_episodes")
+    if count is not None:
+        pm = metadata.get("frozen_checkpoint_manifest") or {}
+        if (pm.get("episode") != count-1 or pm.get("seed") != job["plan"]["seed"]
+                or pm.get("online_updates") != count * job["plan"]["ppo_epochs"]):
+            raise ValueError("Frozen learning-curve checkpoint episode/seed/update count disagrees")
     receipt = audit_campaign(root=root, tasks=tasks)
     if receipt["status"] != "AUDITED_COMPLETE":
         raise ValueError(f"Original job not independently complete: {job['id']}")
@@ -420,6 +456,8 @@ def main(argv=None):
     parser.add_argument("--reward-mode", choices=("best_improvement", "dense_latency"), default="dense_latency")
     parser.add_argument("--reward-reference-ns", type=float, default=10000.)
     parser.add_argument("--ablations", action="store_true")
+    parser.add_argument("--learning-curve", action="store_true",
+                        help="Full profile only: preregister frozen 25/50/75%% PPO validation checkpoints")
     parser.add_argument("--extended-controls", action="store_true",
                         help="Also include GP-UCB, Parzen local and elite mutation controls")
     parser.add_argument("--vitis", default="vitis_hls")
@@ -478,7 +516,7 @@ def main(argv=None):
                 reward_reference_ns=args.reward_reference_ns, ablations=args.ablations,
                 vitis=args.vitis, timeout=args.timeout,
                 extended_controls=args.extended_controls,
-                smoke_plan_file=args.smoke_plan,
+                smoke_plan_file=args.smoke_plan, learning_curve=args.learning_curve,
             )
             preflight = source_preflight(
                 tasks, clock_regime=args.clock_regime, reward_mode=args.reward_mode,

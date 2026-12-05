@@ -98,3 +98,45 @@ def test_diverse_template_source_compilation(tmp_path):
                               limits=TargetLimits(max_parallel_units=task.max_parallel_units))
         assert validate_source(state)["source_compilable"] is True
     assert len(seen) == 8
+
+
+def test_preregistered_learning_curve_keeps_final_test_checkpoint(tmp_path):
+    manifest = make_catalog(tmp_path / "catalog")
+    tasks = read_tasks(manifest)
+    opts = dict(tasks_path=manifest, root=tmp_path / "native",
+                source_sha="a"*40, profile="full", seeds=[111,222,333],
+                clock_regime="fixed", reward_mode="dense_latency",
+                reward_reference_ns=10000., ablations=False,
+                vitis="DO_NOT_CALL_VITIS", timeout=1)
+    plan = build_plan(tasks, **opts, learning_curve=True)
+    assert plan["registered_learning_curve"]["checkpoint_episodes"] == [0,25,50,75,100]
+    assert plan["registered_learning_curve"]["native_calls_for_intermediate_evaluation"] == 1800
+    assert plan["total_native_call_budget"] == 19200
+    jobs = {j["id"]: j for j in plan["jobs"]}
+    for count in (25,50,75):
+        job = jobs[f"s111_ppo_checkpoint_{count:04d}_validation"]
+        assert job["plan"]["split"] == "validation"
+        assert job["requires"] == ["s111_ppo_train"]
+        assert job["plan"]["checkpoint_loaded_for_frozen_evaluation"].endswith(f"episode_{count-1:06d}")
+        assert job["id"] in jobs["s111_ppo_test"]["requires"]
+    assert jobs["s111_ppo_test"]["plan"]["checkpoint_loaded_for_frozen_evaluation"].endswith("episode_000099")
+    assert not (tmp_path / "native").exists()
+
+
+def test_learning_curve_report_missing_jobs_is_not_zero_performance(tmp_path):
+    manifest = make_catalog(tmp_path / "catalog")
+    tasks = read_tasks(manifest)
+    plan = build_plan(tasks, tasks_path=manifest, root=tmp_path / "native",
+                      source_sha="a"*40, profile="full", seeds=[111,222,333],
+                      clock_regime="fixed", reward_mode="dense_latency",
+                      reward_reference_ns=10000., ablations=False,
+                      vitis="DO_NOT_CALL_VITIS", timeout=1, learning_curve=True)
+    rows = hardware_report._learning_curve_rows(plan, {}, tasks)
+    assert len(rows) == 5
+    assert all(r["status"] == "INCOMPLETE_MATCHED_COHORT" for r in rows)
+    assert all("candidate_win_score" not in r for r in rows)
+    costs = hardware_report._cost_rows(plan, {})
+    ppo = next(r for r in costs if r["seed"] == 111 and r["treatment"] == "ppo")
+    assert ppo["planned_learning_curve_calls"] == 600
+    assert ppo["planned_validation_calls"] == 800
+    assert ppo["audited_learning_curve_calls"] == 0

@@ -50,20 +50,25 @@ def _cost_rows(saved, runs):
         if "plan" not in job:
             continue
         p = job["plan"]
-        key = (p["seed"], _treatment(job))
+        key = (p["seed"], "ppo" if "learning_curve_checkpoint_episodes" in job else _treatment(job))
         row = cohorts.setdefault(key, {"seed": key[0], "treatment": key[1],
                                       "planned_training_calls": 0, "planned_validation_calls": 0,
                                       "planned_test_calls": 0, "audited_training_calls": 0,
                                       "audited_validation_calls": 0, "audited_test_calls": 0,
                                       "planned_jobs": 0, "audited_jobs": 0,
-                                      "recorded_vendor_seconds": 0.})
+                                      "recorded_vendor_seconds": 0.,
+                                      "planned_learning_curve_calls": 0, "audited_learning_curve_calls": 0})
         split = "training" if p["split"] == "train" else p["split"]
         row[f"planned_{split}_calls"] += p["planned_max_original_vitis_calls"]
         row["planned_jobs"] += 1
+        if "learning_curve_checkpoint_episodes" in job:
+            row["planned_learning_curve_calls"] += p["planned_max_original_vitis_calls"]
         if job["id"] in runs:
             run = runs[job["id"]]
             row[f"audited_{split}_calls"] += run["audit"]["original_native_cases_replayed"]
             row["audited_jobs"] += 1
+            if "learning_curve_checkpoint_episodes" in job:
+                row["audited_learning_curve_calls"] += run["audit"]["original_native_cases_replayed"]
             if row["recorded_vendor_seconds"] is None or run["recorded_vendor_seconds"] is None:
                 row["recorded_vendor_seconds"] = None
             else:
@@ -73,6 +78,48 @@ def _cost_rows(saved, runs):
         row["audited_total_calls"] = sum(row[f"audited_{s}_calls"] for s in ("training", "validation", "test"))
         row["planned_total_calls"] = sum(row[f"planned_{s}_calls"] for s in ("training", "validation", "test"))
     return list(cohorts.values())
+
+
+def _learning_curve_rows(saved, runs, tasks):
+    registration = saved.get("registered_learning_curve", {})
+    if not registration.get("enabled"):
+        return []
+    seeds = saved["options"]["seeds"]
+    validation = [t.id for t in tasks if t.split == "validation"]
+    train_count = len([t for t in tasks if t.split == "train"])
+    rows = []
+    def by_task(run):
+        return {e["task_id"]: run["trials_by_episode"][e["episode"]] for e in run["episodes"]}
+    for count in registration["checkpoint_episodes"]:
+        pairs = []
+        matched_seeds = []
+        for seed in seeds:
+            baseline = f"s{seed}_untrained_gnn_validation"
+            label = ("untrained_gnn" if count == 0 else "ppo" if count == train_count
+                     else f"ppo_checkpoint_{count:04d}")
+            candidate = f"s{seed}_{label}_validation"
+            if baseline not in runs or candidate not in runs:
+                continue
+            a, b = runs[baseline], runs[candidate]
+            if count != 0:
+                paired_summary(a, b)
+            calls = b["metadata"]["original_vitis_calls_per_episode"]
+            pairs.extend(x for x in paired_budget_rows(
+                by_task(a), by_task(b), seed=seed, split="validation",
+                baseline_label="untrained_gnn", candidate_label=label,
+                calls=calls) if x["budget"] == calls)
+            matched_seeds.append(seed)
+        stats = summarize_budget(pairs, expected_seeds=seeds,
+                                 expected_tasks=validation, request_intervals=False)
+        training_calls = count * next(j["plan"]["original_vitis_calls_per_episode"]
+                                      for j in saved["jobs"] if j["plan"]["split"] == "train")
+        rows.append({"checkpoint_completed_training_episodes": count,
+                     "training_native_calls_per_seed_at_checkpoint": training_calls,
+                     "matched_seeds": matched_seeds, "registered_seed_count": len(seeds),
+                     "registered_validation_task_count": len(validation),
+                     "status": "COMPLETE_MATCHED_COHORT" if stats else "INCOMPLETE_MATCHED_COHORT",
+                     "checkpoint_selection_permitted": False, **(stats or {})})
+    return rows
 
 
 def report(saved, output):
@@ -89,6 +136,8 @@ def report(saved, output):
             statuses.append({"job": ident, "status": "NOT_RUN"})
             continue
         try:
+            if any(dependency not in runs for dependency in job.get("requires", ())):
+                raise ValueError("A preregistered predecessor lacks complete independent audit")
             verdict = audit_job(job, tasks)
             meta = json.loads(_regular_file(root / "campaign.json").read_text())
             episodes = _read_jsonl(root / "episodes.jsonl")
@@ -136,7 +185,7 @@ def report(saved, output):
     budget_rows = []
     for ident, run in runs.items():
         meta = run["metadata"]
-        if meta["split"] != "train":
+        if meta["split"] != "train" and "learning_curve_checkpoint_episodes" not in job_index[ident]:
             cohorts.setdefault((meta["seed"], meta["split"]), []).append(ident)
     for (seed, split), ids in sorted(cohorts.items()):
         def order(ident):
@@ -206,6 +255,7 @@ def report(saved, output):
                 "baseline": baseline, "candidate": candidate,
                 "split": "test", "status": "NO_COMPLETE_MATCHED_EVIDENCE"})
     costs = _cost_rows(saved, runs)
+    learning_curve = _learning_curve_rows(saved, runs, tasks)
     summary = {"schema": "fpgai-research/hardware-rl-experiment-report/v1",
                "source_revision_sha": saved["source_revision_sha"],
                "native_calls_by_reporter": 0,
@@ -216,6 +266,7 @@ def report(saved, output):
                "primary_test_endpoints": primary_results,
                "matched_budget_summary_rows": len(curves),
                "secondary_topology_and_family_rows": len(topology_rows),
+               "validation_learning_curve": learning_curve,
                "training_costs_included_in_evaluation_call_budget": False,
                "reported_vendor_duration_excludes_python_and_version_probe": True,
                "physical_fpga_measurements": False,
@@ -228,6 +279,7 @@ def report(saved, output):
     _csv(output / "matched_budget_curves.csv", curves)
     _csv(output / "native_costs_by_treatment.csv", costs)
     _csv(output / "heldout_strata.csv", topology_rows)
+    _csv(output / "validation_learning_curve.csv", learning_curve)
     _write_json_new(output / "summary.json", summary)
     return summary
 
