@@ -464,7 +464,7 @@ def create_hardware_method(method: str, *, seed: int = 101,
                            hidden: int = 64, ppo_epochs: int = 3,
                            ppo_clip: float = .2,
                            message_passing: bool = True,
-                           use_trial_history: bool = True):
+                           use_trial_history: bool = True, use_contract_features: bool = True):
     """Explicit native-policy registry with no plugin loading or fake policies."""
     if method not in METHODS:
         raise ValueError(f"Unsupported hardware RL method: {method!r}")
@@ -476,6 +476,7 @@ def create_hardware_method(method: str, *, seed: int = 101,
     common = dict(
         seed=seed, hidden=hidden,
         message_passing=message_passing, use_trial_history=use_trial_history,
+        use_contract_features=use_contract_features,
     )
     if method in ("actor_critic", "untrained_gnn"):
         return HardwareGraphTrainer(**common)

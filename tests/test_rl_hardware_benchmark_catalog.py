@@ -170,3 +170,21 @@ def test_primary_comparison_rejects_mismatched_initialization():
     candidate["metadata"]["initial_policy_sha256"] = "b"*64
     with pytest.raises(ValueError, match="identical seeded"):
         hardware_report._verify_matched_initialization(base, candidate)
+
+
+def test_contract_ablation_has_matched_budget_and_distinct_label(tmp_path):
+    manifest = make_catalog(tmp_path / "catalog")
+    tasks = read_tasks(manifest)
+    plan = build_plan(tasks, tasks_path=manifest, root=tmp_path / "native",
+                      source_sha="a"*40, profile="full", seeds=[111,222,333],
+                      clock_regime="fixed", reward_mode="dense_latency",
+                      reward_reference_ns=10000., ablations=False,
+                      vitis="DO_NOT_CALL_VITIS", timeout=1, contract_ablation=True)
+    jobs = {j["id"]: j for j in plan["jobs"]}
+    assert plan["total_native_call_budget"] == 21600
+    for split in ("train", "validation", "test"):
+        original = jobs[f"s111_ppo_{split}"]["plan"]
+        masked = jobs[f"s111_ppo_no_contract_features_{split}"]["plan"]
+        assert original["contract_features"] is True and masked["contract_features"] is False
+        assert original["schedule"] == masked["schedule"]
+        assert original["planned_max_original_vitis_calls"] == masked["planned_max_original_vitis_calls"]

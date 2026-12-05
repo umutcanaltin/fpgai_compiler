@@ -86,7 +86,7 @@ def _verify_matched_initialization(a, b):
     ma, mb = a["metadata"], b["metadata"]
     if ma["runtime_identity"] != mb["runtime_identity"]:
         raise ValueError("Paired jobs used differing numerical runtime settings")
-    if ma["method"] == "untrained_gnn" and mb["method"] == "ppo" and mb["message_passing"] and mb["trial_history"]:
+    if ma["method"] == "untrained_gnn" and mb["method"] == "ppo" and mb["message_passing"] and mb["trial_history"] and mb.get("contract_features", True):
         digest = ma.get("initial_policy_sha256")
         if not isinstance(digest, str) or len(digest) != 64 or digest != mb.get("initial_policy_sha256"):
             raise ValueError("Trained PPO and untrained GNN did not start from identical seeded tensors")
@@ -312,6 +312,7 @@ def report(saved, output):
                "validation_learning_curve": learning_curve,
                "pareto_frontier_rows": len(pareto_rows), "paired_pareto_coverage_rows": len(pareto_pairs),
                "registered_secondary_pareto": saved.get("registered_secondary_pareto"),
+               "registered_contract_representation": saved.get("registered_contract_representation"),
                "trained_application_kind_by_task": saved.get("trained_application_kind_by_task", {}),
                "native_application_classification_accuracy_measured": False,
                "training_costs_included_in_evaluation_call_budget": False,

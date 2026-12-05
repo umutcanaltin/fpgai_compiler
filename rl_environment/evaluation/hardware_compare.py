@@ -66,6 +66,8 @@ def _label(meta: dict) -> str:
         name += "_no_message_passing"
     if name not in BASELINE_METHODS and not meta["trial_history"]:
         name += "_no_trial_history"
+    if name not in BASELINE_METHODS and meta.get("contract_features") is False:
+        name += "_no_contract_features"
     if name not in BASELINE_METHODS and meta.get("stochastic_evaluation") is True:
         name += "_stochastic"
     if meta.get("clock_regime") in ("fixed", "task_fixed", "search"):

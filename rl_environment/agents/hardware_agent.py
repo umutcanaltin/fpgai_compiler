@@ -51,13 +51,16 @@ if nn is not None:
         HLS latency used as an environment reward.
         """
         def __init__(self, hidden: int = 64, *, message_passing: bool = True,
-                     use_trial_history: bool = True):
+                     use_trial_history: bool = True, use_contract_features: bool = True):
             super().__init__()
             if type(hidden) is not int or not 8 <= hidden <= 512:
                 raise ValueError("Explicit bounded hidden dimension required")
             self.hidden = hidden
             self.message_passing = bool(message_passing)
             self.use_trial_history = bool(use_trial_history)
+            if type(use_contract_features) is not bool:
+                raise ValueError("Explicit Boolean compiler contract feature switch required")
+            self.use_contract_features = use_contract_features
             self.node_in = nn.Linear(NODE_FEATURES, hidden)
             self.mp1 = MessagePass(hidden)
             self.mp2 = MessagePass(hidden)
@@ -105,6 +108,11 @@ if nn is not None:
                     accumulate=True,
                 )
                 adjacency.clamp_(max=1.)
+            if not self.use_contract_features:
+                nodes = nodes.clone()
+                # Preserve operator kind one-hot columns, overlapping tensor descriptors.
+                nodes[nodes[:, 0] == 1, TENSOR_CONTRACT_COLUMNS] = 0.
+                nodes[nodes[:, 1] == 1, OPERATOR_CONTRACT_COLUMNS] = 0.
             x = torch.relu(self.node_in(nodes)) * mask[:, None]
             if self.message_passing:
                 x = self.mp1(x, adjacency, mask)
@@ -306,7 +314,7 @@ class HardwareGraphTrainer:
     """
     def __init__(self, *, seed: int = 101, hidden: int = 64,
                  lr: float = 5e-4, message_passing: bool = True,
-                 use_trial_history: bool = True):
+                 use_trial_history: bool = True, use_contract_features: bool = True):
         _require_torch()
         if type(seed) is not int or not 0 <= seed <= 2**31:
             raise ValueError("Explicit bounded shared-policy seed required")
@@ -316,7 +324,7 @@ class HardwareGraphTrainer:
         self.seed = seed
         self.policy = SharedHardwareGraphPolicy(
             hidden, message_passing=message_passing,
-            use_trial_history=use_trial_history,
+            use_trial_history=use_trial_history, use_contract_features=use_contract_features,
         )
         self.optimizer = torch.optim.Adam(self.policy.parameters(), lr=float(lr))
         self.updates = 0
@@ -498,6 +506,7 @@ class HardwareGraphTrainer:
                 "pretrained": False,
                 "message_passing": self.policy.message_passing,
                 "trial_history": self.policy.use_trial_history,
+                "contract_features": self.policy.use_contract_features,
                 "weights_sha256": sha256(weights.read_bytes()).hexdigest(),
                 "optimizer_state_included": False,
                 "full_training_resume_supported": False,
@@ -521,6 +530,7 @@ class HardwareGraphTrainer:
                 or manifest.get("pretrained") is not False
                 or manifest.get("message_passing") != self.policy.message_passing
                 or manifest.get("trial_history") != self.policy.use_trial_history
+                or manifest.get("contract_features") is not self.policy.use_contract_features
                 or sha256(path.read_bytes()).hexdigest() != manifest.get("weights_sha256")):
             raise ValueError("Private original-policy checkpoint provenance mismatch")
         with np.load(path, allow_pickle=False) as saved:

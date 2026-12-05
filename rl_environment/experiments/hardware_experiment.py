@@ -30,9 +30,11 @@ CONTROLS = ("random", "local_adaptive", "bayes_linear", "untrained_gnn")
 def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                clock_regime, reward_mode, reward_reference_ns, ablations,
                vitis, timeout, extended_controls=False, smoke_plan_file=None,
-               learning_curve=False, bottleneck_control=False):
+               learning_curve=False, bottleneck_control=False, contract_ablation=False):
     if profile not in ("smoke", "full"):
         raise ValueError("Unknown experiment profile")
+    if type(contract_ablation) is not bool:
+        raise ValueError("Explicit Boolean compiler contract ablation required")
     if type(bottleneck_control) is not bool:
         raise ValueError("Explicit Boolean informed-search control required")
     if type(learning_curve) is not bool or (learning_curve and profile != "full"):
@@ -93,6 +95,8 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
     if ablations:
         treatments.extend([("ppo_no_message_passing", "ppo", False, True),
                            ("ppo_no_trial_history", "ppo", True, False)])
+    if contract_ablation:
+        treatments.append(("ppo_no_contract_features", "ppo", True, True))
     control_methods = (*CONTROLS, *EXTENDED_BASELINES) if extended_controls else CONTROLS
     if bottleneck_control:
         control_methods = (*control_methods, "bottleneck_coordinate")
@@ -111,6 +115,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                 calls_per_episode=calls, total_authorized_calls=None, seed=seed,
                 evaluation=False, checkpoint=None, hidden=64, ppo_epochs=3, ppo_clip=.2,
                 message_passing=mp, use_trial_history=history,
+                    use_contract_features=label != "ppo_no_contract_features",
                 network_regime="cross_family", clock_regime=clock_regime,
                 reward_mode=reward_mode, reward_reference_ns=reward_reference_ns,
             )
@@ -155,6 +160,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                     calls_per_episode=calls, total_authorized_calls=None, seed=seed,
                     evaluation=True, checkpoint=checkpoint, hidden=64,
                     ppo_epochs=3, ppo_clip=.2, message_passing=mp, use_trial_history=history,
+                    use_contract_features=label != "ppo_no_contract_features",
                     network_regime="cross_family", clock_regime=clock_regime,
                     reward_mode=reward_mode, reward_reference_ns=reward_reference_ns,
                 )
@@ -174,7 +180,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                    reward_mode=reward_mode, reward_reference_ns=reward_reference_ns,
                    ablations=ablations, vitis=vitis, timeout=timeout,
                    extended_controls=extended_controls, learning_curve=learning_curve,
-                   bottleneck_control=bottleneck_control,
+                   bottleneck_control=bottleneck_control, contract_ablation=contract_ablation,
                    smoke_plan_file=str(smoke_path) if smoke_path is not None else None)
     counts = {split: sum(j["plan"]["planned_max_original_vitis_calls"]
                         for j in jobs if j["plan"]["split"] == split)
@@ -190,6 +196,10 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         "distinct_ordered_topologies_by_split": {split: len({topologies[t.id] for t in cohort})
                                                   for split, cohort in splits.items()},
         "root": str(root), "options": options, "jobs": jobs,
+        "registered_contract_representation": {"schema": "fpgai-research/rl-logical-contract-features/v1",
+            "ablation_enabled": contract_ablation, "source_only_features": True,
+            "tensor_producer_last_reader_logical_ordinals_not_cycles": True,
+            "lowered_tile_geometry_not_measured_qor": True},
         "registered_analysis": {**analysis_contract(),
             "primary_test_task_ids": [t.id for t in splits["test"] if t.id not in application_tasks],
             "application_models_secondary_only": True},
@@ -332,7 +342,7 @@ def _full_acceptance(saved, tasks):
     if smoke.get("options", {}).get("profile") != "smoke":
         raise ValueError("Full study requires a distinct smoke profile")
     for key in ("clock_regime", "reward_mode", "reward_reference_ns",
-                "ablations", "extended_controls", "bottleneck_control", "vitis", "timeout"):
+                "ablations", "extended_controls", "bottleneck_control", "contract_ablation", "vitis", "timeout"):
         if smoke["options"].get(key) != saved["options"].get(key):
             raise ValueError(f"Smoke and full study protocol differ: {key}")
     smoke_tasks = _rebuild(smoke)
@@ -487,6 +497,8 @@ def main(argv=None):
     parser.add_argument("--reward-mode", choices=("best_improvement", "dense_latency"), default="dense_latency")
     parser.add_argument("--reward-reference-ns", type=float, default=10000.)
     parser.add_argument("--ablations", action="store_true")
+    parser.add_argument("--contract-ablation", action="store_true",
+                        help="Include PPO with logical compiler contract features masked")
     parser.add_argument("--bottleneck-control", action="store_true",
                         help="Include audited pressure-guided coordinate baseline (not AutoDSE)")
     parser.add_argument("--learning-curve", action="store_true",
@@ -550,7 +562,7 @@ def main(argv=None):
                 vitis=args.vitis, timeout=args.timeout,
                 extended_controls=args.extended_controls,
                 smoke_plan_file=args.smoke_plan, learning_curve=args.learning_curve,
-                bottleneck_control=args.bottleneck_control,
+                bottleneck_control=args.bottleneck_control, contract_ablation=args.contract_ablation,
             )
             preflight = source_preflight(
                 tasks, clock_regime=args.clock_regime, reward_mode=args.reward_mode,

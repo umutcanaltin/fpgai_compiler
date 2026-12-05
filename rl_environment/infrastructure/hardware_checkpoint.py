@@ -110,6 +110,7 @@ def save_training_state(trainer: HardwareGraphTrainer, directory: str | Path,
         "hidden": trainer.policy.hidden,
         "message_passing": trainer.policy.message_passing,
         "trial_history": trainer.policy.use_trial_history,
+        "contract_features": trainer.policy.use_contract_features,
         "array_keys": sorted(tensors),
         "tensor_file_sha256": sha256(data_path.read_bytes()).hexdigest(),
         "metadata": metadata,
@@ -159,6 +160,7 @@ def load_training_state(trainer: HardwareGraphTrainer, directory: str | Path,
             or m.get("hidden") != trainer.policy.hidden
             or m.get("message_passing") is not trainer.policy.message_passing
             or m.get("trial_history") is not trainer.policy.use_trial_history
+            or m.get("contract_features") is not trainer.policy.use_contract_features
             or m.get("optimizer_parameter_count") != len(list(trainer.policy.parameters()))
             or m.get("automatic_native_campaign_resume_authorized") is not False
             or sha256(path.read_bytes()).hexdigest() != m.get("tensor_file_sha256")):

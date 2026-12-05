@@ -212,13 +212,13 @@ def episode_schedule(tasks: tuple[HardwareTask, ...], *,
 def campaign_plan(*, tasks, split, method, episodes, calls_per_episode,
                   total_authorized_calls, seed, evaluation,
                   checkpoint, hidden, ppo_epochs, ppo_clip,
-                  message_passing=True, use_trial_history=True,
+                  message_passing=True, use_trial_history=True, use_contract_features=True,
                   network_regime="auto", clock_regime="search",
                   reward_mode="best_improvement",
                   reward_reference_ns=DEFAULT_HARDWARE_REFERENCE_NS):
     if method not in METHODS:
         raise ValueError("Unsupported hardware optimization method")
-    if any(type(x) is not bool for x in (evaluation, message_passing, use_trial_history)):
+    if any(type(x) is not bool for x in (evaluation, message_passing, use_trial_history, use_contract_features)):
         raise ValueError("Evaluation and representation flags must be typed booleans")
     if type(episodes) is not int or not 1 <= episodes <= 1000:
         raise ValueError("Explicit bounded integer episode count required")
@@ -277,6 +277,7 @@ def campaign_plan(*, tasks, split, method, episodes, calls_per_episode,
         "ppo_clip": ppo_clip if method == "ppo" else None,
         "message_passing": bool(message_passing),
         "trial_history": bool(use_trial_history),
+        "contract_features": use_contract_features,
         "checkpoint_loaded_for_frozen_evaluation": str(checkpoint) if checkpoint else None,
         "native_execution_authorized": total_authorized_calls == total,
         "source_only_plan": True,
@@ -298,7 +299,7 @@ def _revalidate_campaign_plan(tasks, plan, *, authorized_calls, checkpoint):
         hidden=plan["hidden"], ppo_epochs=plan["ppo_epochs"] or 3,
         ppo_clip=plan["ppo_clip"] or .2,
         message_passing=plan["message_passing"],
-        use_trial_history=plan["trial_history"],
+        use_trial_history=plan["trial_history"], use_contract_features=plan["contract_features"],
         network_regime=plan["network_regime"],
         clock_regime=plan["clock_regime"],
         reward_mode=plan["reward_mode"],
@@ -445,7 +446,7 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
     configs = {}
     for plan in policy_plans:
         key = (plan["method"], plan["hidden"], plan["message_passing"], plan["trial_history"],
-               plan["ppo_epochs"], plan["ppo_clip"])
+               plan["ppo_epochs"], plan["ppo_clip"], plan["contract_features"])
         configs[key] = plan
     from ..agents.hardware_agent import torch
     with TemporaryDirectory(prefix="fpgai-rl-source-preflight-") as directory:
@@ -494,7 +495,7 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                         plan["method"], seed=plan["seed"], hidden=plan["hidden"],
                         ppo_epochs=plan["ppo_epochs"] or 3, ppo_clip=plan["ppo_clip"] or .2,
                         message_passing=plan["message_passing"],
-                        use_trial_history=plan["trial_history"],
+                        use_trial_history=plan["trial_history"], use_contract_features=plan["contract_features"],
                     )
                     if isinstance(agent, RandomHardwarePolicy):
                         action, tape, _, candidate, rejected = _choose_admitted_action(
@@ -508,7 +509,7 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                     package_check(candidate)
                     policy_checks.append({
                         "method": key[0], "message_passing": key[2],
-                        "trial_history": key[3], "action_index": int(action[0]),
+                        "trial_history": key[3], "contract_features": key[6], "action_index": int(action[0]),
                         "clock_ns": float(action[1]), "source_state_sha256": candidate.state_sha256,
                         "rejected_source_proposals": rejected,
                     })
@@ -769,7 +770,7 @@ def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
         plan["method"], seed=plan["seed"], hidden=plan["hidden"],
         ppo_epochs=plan["ppo_epochs"] or 3, ppo_clip=plan["ppo_clip"] or .2,
         message_passing=plan["message_passing"],
-        use_trial_history=plan["trial_history"],
+        use_trial_history=plan["trial_history"], use_contract_features=plan["contract_features"],
     )
     initial_policy_sha256 = _policy_digest(agent)
     training_graphs = ({t.id: onnx_structure_sha256(t.onnx) for t in tasks if t.split == "train"}
@@ -1078,7 +1079,8 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
     verification_agent = create_hardware_method(
         metadata["method"], seed=metadata["seed"], hidden=metadata["hidden"],
         ppo_epochs=metadata["ppo_epochs"] or 3, ppo_clip=metadata["ppo_clip"] or .2,
-        message_passing=metadata["message_passing"], use_trial_history=metadata["trial_history"])
+        message_passing=metadata["message_passing"], use_trial_history=metadata["trial_history"],
+        use_contract_features=metadata["contract_features"])
     initial_digest = _policy_digest(verification_agent)
     if initial_digest != metadata.get("initial_policy_sha256"):
         raise ValueError("Original seeded policy initialization does not reproduce")
@@ -1315,6 +1317,7 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
                     or pm.get("seed") != metadata["seed"]
                     or pm.get("message_passing") != metadata["message_passing"]
                     or pm.get("trial_history") != metadata["trial_history"]
+                    or pm.get("contract_features") is not metadata["contract_features"]
                     or pm.get("task_manifest_provenance") != metadata["task_definitions"]
                     or pm.get("training_graph_sha256_by_task") != training_graphs
                     or pm.get("online_updates") != expected_updates
@@ -1396,6 +1399,7 @@ def main(argv=None) -> int:
     parser.add_argument("--ppo-clip", type=float, default=.2)
     parser.add_argument("--no-message-passing", action="store_true")
     parser.add_argument("--no-trial-history", action="store_true")
+    parser.add_argument("--no-contract-features", action="store_true")
     parser.add_argument("--evaluation", action="store_true",
                         help="Frozen evaluation; trainable methods require --checkpoint")
     parser.add_argument("--stochastic-evaluation", action="store_true")
@@ -1436,7 +1440,7 @@ def main(argv=None) -> int:
                 checkpoint=args.checkpoint, hidden=args.hidden,
                 ppo_epochs=args.ppo_epochs, ppo_clip=args.ppo_clip,
                 message_passing=not args.no_message_passing,
-                use_trial_history=not args.no_trial_history,
+                use_trial_history=not args.no_trial_history, use_contract_features=not args.no_contract_features,
                 network_regime=args.network_regime,
                 clock_regime=args.clock_regime,
                 reward_mode=args.reward_mode,

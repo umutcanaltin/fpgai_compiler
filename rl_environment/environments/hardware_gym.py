@@ -27,8 +27,9 @@ from ..infrastructure import hardware_native
 from ..clock_actions import CLOCK_MIN_NS, CLOCK_MAX_NS, normalize_clock_period_ns
 from .hardware_space import (
     HardwareEdit, HardwareState, RESOURCE_NAMES, action_mask,
-    candidate_actions, graph_observation, initial_state, transition,
+    candidate_actions, graph_observation, initial_state, transition, compile_state,
 )
+from .hardware_contract_features import contract_features, TENSOR_CONTRACT_COLUMNS, OPERATOR_CONTRACT_COLUMNS
 from ..reward import (
     hardware_reward_contract, hardware_trial_reward,
     DEFAULT_HARDWARE_REFERENCE_NS,
@@ -273,6 +274,7 @@ class GymHardwareNativeEnv(gym.Env if gym is not None else object):
         if state is None:
             raise RuntimeError("Gym reset required")
         graph = graph_observation(state)
+        tensor_contracts, operator_contracts = contract_features(state.model, compile_state(state).lowered)
         nodes = np.zeros((MAX_NODES, NODE_FEATURES), np.float32)
         node_mask = np.zeros(MAX_NODES, np.int8)
         for i, entry in enumerate(graph["nodes"]):
@@ -284,6 +286,7 @@ class GymHardwareNativeEnv(gym.Env if gym is not None else object):
                 row[2] = float(entry["constant"])
                 shape = entry["shape"]
                 row[12] = _ln(entry["element_count"])
+                row[TENSOR_CONTRACT_COLUMNS] = tensor_contracts[i]
             else:
                 shape = entry["iteration_shape"]
                 kind = entry["kind"]
@@ -297,6 +300,7 @@ class GymHardwareNativeEnv(gym.Env if gym is not None else object):
                 row[33] = _ln(req["pipeline_ii"]) if req["pipeline_ii"] else 0.
                 row[34] = float(bool(req["tile"]))
                 row[35] = _ln(prod(req["tile"])) if req["tile"] else 0.
+                row[OPERATOR_CONTRACT_COLUMNS] = operator_contracts[i-len(tensor_contracts)]
             row[3] = len(shape) / 16.
             for j, dim in enumerate(shape[:8]):
                 row[4+j] = _ln(dim)
