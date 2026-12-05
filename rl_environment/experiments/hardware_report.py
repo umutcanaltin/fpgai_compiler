@@ -248,7 +248,8 @@ def report(saved, output):
         expected_tasks = [t.id for t in tasks if t.split == split]
         final_budget = max(j["plan"]["original_vitis_calls_per_episode"]
                            for j in saved["jobs"] if j["plan"]["split"] == split)
-        primary = split == "test" and (baseline, candidate) in PRIMARY_CONTRASTS and budget == final_budget
+        primary = (split == "test" and (baseline, candidate) in PRIMARY_CONTRASTS and budget == final_budget
+                   and not saved.get("trained_application_kind_by_task"))
         stats = summarize_budget(rows, expected_seeds=saved["options"]["seeds"],
                                  expected_tasks=expected_tasks, request_intervals=primary)
         curves.append({"split": split, "baseline": baseline, "candidate": candidate,
@@ -258,6 +259,7 @@ def report(saved, output):
     topology_rows = []
     strata = saved.get("heldout_topology_stratum_by_task", {})
     families = saved.get("operator_family_by_task", {})
+    workload = saved.get("workload_provenance_by_task", {})
     for (split, baseline, candidate, budget), rows in sorted(grouped_budget.items()):
         if (baseline, candidate) not in PRIMARY_CONTRASTS:
             continue
@@ -266,7 +268,8 @@ def report(saved, output):
         if budget != final_budget:
             continue
         expected = [t.id for t in tasks if t.split == split]
-        for dimension, labels in (("ordered_topology", strata), ("operator_family", families)):
+        for dimension, labels in (("ordered_topology", strata), ("operator_family", families),
+                                  ("workload_provenance", workload)):
             for label in sorted({labels[t] for t in expected if t in labels}):
                 cohort = [t for t in expected if labels.get(t) == label]
                 values = [r for r in rows if r["task_id"] in cohort]
@@ -280,6 +283,15 @@ def report(saved, output):
     primary_results = []
     if saved.get("options", {}).get("profile") == "full":
         for baseline, candidate in PRIMARY_CONTRASTS:
+            if saved.get("trained_application_kind_by_task"):
+                registered = saved["registered_analysis"]["primary_test_task_ids"]
+                budget = max(j["plan"]["original_vitis_calls_per_episode"] for j in saved["jobs"] if j["plan"]["split"] == "test")
+                rows = [x for x in grouped_budget.get(("test", baseline, candidate, budget), ()) if x["task_id"] in registered]
+                stats = summarize_budget(rows, expected_seeds=saved["options"]["seeds"], expected_tasks=registered)
+                primary_results.append({"baseline": baseline, "candidate": candidate, "split": "test", "budget": budget,
+                    "primary_endpoint": True, "workload_scope": "base_catalog_only",
+                    "status": "COMPLETE_MATCHED_COHORT" if stats else "INCOMPLETE_MATCHED_COHORT", **(stats or {})})
+                continue
             match = next((x for x in curves if x["primary_endpoint"] and
                           (x["baseline"], x["candidate"]) == (baseline, candidate)), None)
             primary_results.append(match if match is not None else {
@@ -300,6 +312,8 @@ def report(saved, output):
                "validation_learning_curve": learning_curve,
                "pareto_frontier_rows": len(pareto_rows), "paired_pareto_coverage_rows": len(pareto_pairs),
                "registered_secondary_pareto": saved.get("registered_secondary_pareto"),
+               "trained_application_kind_by_task": saved.get("trained_application_kind_by_task", {}),
+               "native_application_classification_accuracy_measured": False,
                "training_costs_included_in_evaluation_call_budget": False,
                "reported_vendor_duration_excludes_python_and_version_probe": True,
                "physical_fpga_measurements": False,

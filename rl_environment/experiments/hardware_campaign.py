@@ -56,7 +56,7 @@ CAMPAIGN_SCHEMA = "fpgai-research/hardware-rl-campaign/v1"
 SPLITS = ("train", "validation", "test")
 _TASK_KEYS = frozenset((
     "id", "split", "onnx", "samples", "part", "resource_caps",
-    "max_absolute_error", "initial_clock_ns", "max_parallel_units",
+    "max_absolute_error", "initial_clock_ns", "max_parallel_units", "trained_mnist_directory",
 ))
 
 
@@ -73,6 +73,9 @@ class HardwareTask:
     max_parallel_units: int
     onnx_sha256: str
     samples_sha256: str
+    trained_mnist_directory: Path | None = None
+    trained_mnist_kind: str | None = None
+    trained_mnist_asset_sha256: str | None = None
 
     def metadata(self) -> dict:
         """JSON-native provenance; persisted and replayed representations match."""
@@ -172,9 +175,17 @@ def read_tasks(path: str | Path) -> tuple[HardwareTask, ...]:
         if model_hash in fingerprint_splits and fingerprint_splits[model_hash] != split:
             raise ValueError("Identical ONNX bytes cannot occur across train/heldout splits")
         fingerprint_splits[model_hash] = split
+        asset_directory = asset_kind = asset_digest = None
+        if "trained_mnist_directory" in record:
+            if split != "test" or not isinstance(record["trained_mnist_directory"], str) or not record["trained_mnist_directory"]:
+                raise ValueError("Trained MNIST supplement is reserved for heldout test only")
+            from .hardware_trained_assets import verify_asset_task
+            asset_directory = (source.parent / record["trained_mnist_directory"]).absolute()
+            asset_kind, asset_digest = verify_asset_task(asset_directory, onnx, samples)
         result.append(HardwareTask(
             name, split, onnx, samples, record["part"], tuple(caps),
-            float(eps), float(clock), max_pe, model_hash, data_hash
+            float(eps), float(clock), max_pe, model_hash, data_hash,
+            asset_directory, asset_kind, asset_digest
         ))
     return tuple(result)
 
@@ -348,6 +359,10 @@ def _load_task(task: HardwareTask):
     if (_file_hash(task.onnx) != task.onnx_sha256
             or _file_hash(task.samples) != task.samples_sha256):
         raise ValueError("Original ONNX or samples changed after task manifest validation")
+    if task.trained_mnist_directory is not None:
+        from .hardware_trained_assets import verify_asset_task
+        if verify_asset_task(task.trained_mnist_directory, task.onnx, task.samples) != (task.trained_mnist_kind, task.trained_mnist_asset_sha256):
+            raise ValueError("Original trained application provenance changed after task registration")
     model = load_onnx(str(task.onnx))
     samples = np.load(_regular_file(task.samples), allow_pickle=False)
     if (_file_hash(task.onnx) != task.onnx_sha256

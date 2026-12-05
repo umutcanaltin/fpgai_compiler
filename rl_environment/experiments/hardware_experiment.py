@@ -62,6 +62,9 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         topologies[task.id] = onnx_topology_sha256(task.onnx)
         families[task.id] = onnx_operator_family(task.onnx)
         split_hashes[task.split].add(digest)
+    application_tasks = {t.id: t.trained_mnist_kind for t in tasks if t.trained_mnist_directory is not None}
+    if application_tasks and (profile != "full" or len([t for t in splits["test"] if t.id not in application_tasks]) < 10):
+        raise ValueError("Trained supplement requires full profile and at least ten base test graphs")
     train_topologies = {topologies[t.id] for t in splits["train"]}
     heldout_strata = {t.id: ("seen_ordered_topology" if topologies[t.id] in train_topologies
                              else "unseen_ordered_topology")
@@ -187,7 +190,12 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         "distinct_ordered_topologies_by_split": {split: len({topologies[t.id] for t in cohort})
                                                   for split, cohort in splits.items()},
         "root": str(root), "options": options, "jobs": jobs,
-        "registered_analysis": analysis_contract(),
+        "registered_analysis": {**analysis_contract(),
+            "primary_test_task_ids": [t.id for t in splits["test"] if t.id not in application_tasks],
+            "application_models_secondary_only": True},
+        "trained_application_kind_by_task": application_tasks,
+        "workload_provenance_by_task": {t.id: ("trained_mnist" if t.id in application_tasks else "base_catalog") for t in tasks},
+        "native_application_classification_accuracy_measured": False,
         "registered_secondary_pareto": {"objectives": ["qualified_latency_ns", "lut", "ff", "dsp", "bram_18k", "uram"],
             "all_minimized": True, "only_qualified_original_trials": True,
             "scope": "per_heldout_task_seed_budget", "infeasible_has_empty_frontier": True,

@@ -130,3 +130,11 @@ Before the first test job, independently audit every registered training and val
 ## Literature-inspired informed baseline and Pareto outputs (HW-RL-24)
 
 Add --bottleneck-control to both smoke and full plans if desired. Base smoke becomes 44 calls; with extended controls and representation ablations it becomes 144 calls (8 × (5 training + 13 validation jobs)). Use the exact plan budget, not an estimate. Full adds 400 calls per seed at default 20/20 heldout tasks. The method is a lightweight pressure-guided coordinate heuristic, not AutoDSE. Report pareto_frontiers.csv and paired_pareto_coverage.csv as secondary descriptive evidence; the primary objective remains constrained qualified HLS-estimated latency.
+
+## Private trained-model supplement and related work (HW-RL-25)
+
+Read [RELATED_WORK_AND_EVIDENCE.md](RELATED_WORK_AND_EVIDENCE.md). Discover original private trained assets with the existing MNIST asset locator. After identifying original MLP and CNN directories, append them to a new full catalog (never publish weights):
+
+    python -m examples.append_hw_rl_trained_mnist --base-manifest build/hw25_diverse/tasks.json --mlp-directory /path/to/original/mlp --cnn-directory /path/to/original/cnn --output build/hw25_application --samples-per-task 8
+
+Use build/hw25_application/tasks.json in a fresh full plan. The exact plan budget increases by 20 calls per evaluation method per seed for two extra test graphs at ten calls each. Primary endpoints use base-catalog tasks only; the two trained models are secondary workloads with a small deterministic numerical CSim cohort, not a native full-set classification accuracy result. If asset checks or source preflight fail, preserve and report the blocker; do not substitute synthetic networks or use historical native results. Same-source smoke is still mandatory.
