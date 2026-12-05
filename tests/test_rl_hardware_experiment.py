@@ -119,3 +119,24 @@ def test_smoke_coverage_gate_no_positive_learning_requirement(tmp_path, monkeypa
     (root / "trials.jsonl").write_text(json.dumps(trial) + "\n")
     with pytest.raises(ValueError, match="coverage"):
         experiment.verify_smoke_acceptance(saved)
+
+
+def test_bulk_smoke_exact_remaining_budget_and_no_partial_retry(tmp_path, monkeypatch):
+    manifest = make_demo_catalog(tmp_path / "catalog", clock_ns=32.)
+    tasks = read_tasks(manifest.absolute())
+    saved = experiment.build_plan(
+        tasks, tasks_path=manifest, root=tmp_path / "native",
+        source_sha="a"*40, profile="smoke", seeds=[111],
+        clock_regime="fixed", reward_mode="dense_latency",
+        reward_reference_ns=10000., ablations=False,
+        vitis="DO_NOT_CALL_VITIS", timeout=1)
+    monkeypatch.setattr(experiment, "_rebuild", lambda saved: tasks)
+    monkeypatch.setattr(experiment, "execute_job",
+                        lambda *a, **k: pytest.fail("Native must not run"))
+    assert experiment.experiment_status(saved)["fresh_job_native_calls"] == 40
+    with pytest.raises(ValueError, match="40 original Vitis calls"):
+        experiment.run_smoke(saved, 39)
+    job = saved["jobs"][0]
+    Path(job["root"]).mkdir(parents=True)
+    with pytest.raises(ValueError, match="Existing incomplete job"):
+        experiment.run_smoke(saved, 40)

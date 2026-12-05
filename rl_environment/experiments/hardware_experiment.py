@@ -333,6 +333,66 @@ def execute_job(saved, ident, authorized_calls, *, resume=False, stop_after_epis
             "full_launch_storage_check": storage}
 
 
+def experiment_status(saved):
+    _rebuild(saved)
+    rows = []
+    for job in saved["jobs"]:
+        root = Path(job["root"])
+        if root.is_symlink():
+            state = "UNSAFE_EXISTING_ROOT"
+        elif not root.exists():
+            state = "NOT_RUN"
+        elif (root / "summary.json").is_file():
+            state = "COMPLETED_SUMMARY_PRESENT_REQUIRES_AUDIT"
+        else:
+            state = "INCOMPLETE_REQUIRES_EXPLICIT_AUDIT_OR_RESUME"
+        rows.append({"id": job["id"], "status": state,
+                     "planned_native_calls": job["plan"]["planned_max_original_vitis_calls"],
+                     "requires": job["requires"]})
+    return {"source_revision_sha": saved["source_revision_sha"], "jobs": rows,
+            "fresh_job_native_calls": sum(j["planned_native_calls"] for j in rows
+                                           if j["status"] == "NOT_RUN"),
+            "native_calls_by_status": 0, "completed_summaries_are_not_audit": True}
+
+
+def run_smoke(saved, authorized_calls):
+    """Foreground all-fresh remaining smoke jobs, exact aggregate authorization.
+
+    Completed jobs are independently audited and never rerun. Partial jobs
+    are never automatically resumed or overwritten. Full plans are excluded.
+    """
+    tasks = _rebuild(saved)
+    if saved["options"]["profile"] != "smoke":
+        raise ValueError("Bulk foreground launch is restricted to the smoke profile")
+    pending = []
+    completed = []
+    for job in saved["jobs"]:
+        root = Path(job["root"])
+        if root.is_symlink():
+            raise ValueError("Unsafe existing smoke job root")
+        if root.exists():
+            if not (root / "summary.json").is_file():
+                raise ValueError(f"Existing incomplete job {job['id']}; explicitly audit/resume it before bulk smoke")
+            audit_job(job, tasks)
+            completed.append(job["id"])
+        else:
+            pending.append(job)
+    expected = sum(j["plan"]["planned_max_original_vitis_calls"] for j in pending)
+    if type(authorized_calls) is not int or authorized_calls != expected:
+        raise ValueError(f"Exact remaining fresh smoke authorization required: {expected} original Vitis calls")
+    launched = []
+    for job in pending:
+        ident = job["id"]
+        receipt = execute_job(saved, ident, job["plan"]["planned_max_original_vitis_calls"])
+        if receipt["independent_audit"]["status"] != "AUDITED_COMPLETE":
+            raise RuntimeError(f"Smoke job {ident} did not independently complete")
+        launched.append(ident)
+    acceptance = verify_smoke_acceptance(saved)
+    return {"status": "AUDITED_SMOKE_ACCEPTED", "previously_completed_jobs": completed,
+            "newly_completed_jobs": launched, "authorized_additional_calls": expected,
+            "acceptance": acceptance}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tasks")
@@ -353,6 +413,8 @@ def main(argv=None):
     mode.add_argument("--run-job", help="Execute ONE preregistered foreground job")
     mode.add_argument("--audit-job", help="Audit ONE existing original job, zero Vitis calls")
     mode.add_argument("--acceptance", action="store_true", help="Read-only audit of all original smoke jobs")
+    mode.add_argument("--status", action="store_true", help="Read-only job inventory and fresh-job call budget")
+    mode.add_argument("--run-smoke", action="store_true", help="Run remaining fresh smoke jobs in foreground with exact aggregate authorization")
     mode.add_argument("--resume-job", help="Continue ONE job from an independently audited episode boundary")
     parser.add_argument("--stop-after-episodes", type=int)
     parser.add_argument("--authorize-calls", type=int)
@@ -361,7 +423,7 @@ def main(argv=None):
         path = Path(args.plan_file).expanduser().absolute()
         if args.stop_after_episodes is not None and not (args.run_job or args.resume_job):
             raise ValueError("Segment size requires run/resume job")
-        if args.run_job or args.audit_job or args.resume_job or args.acceptance:
+        if args.run_job or args.audit_job or args.resume_job or args.acceptance or args.status or args.run_smoke:
             saved = json.loads(_regular_file(path).read_text())
             if args.tasks or args.root or args.smoke_plan:
                 raise ValueError("Existing plan pins original manifest, root and smoke reference")
@@ -369,6 +431,12 @@ def main(argv=None):
                 result = execute_job(saved, args.run_job or args.resume_job,
                                      args.authorize_calls, resume=bool(args.resume_job),
                                      stop_after_episodes=args.stop_after_episodes)
+            elif args.run_smoke:
+                result = run_smoke(saved, args.authorize_calls)
+            elif args.status:
+                if args.authorize_calls is not None:
+                    raise ValueError("Read-only status needs no native call authorization")
+                result = experiment_status(saved)
             elif args.acceptance:
                 if args.authorize_calls is not None:
                     raise ValueError("Read-only acceptance needs no native call authorization")

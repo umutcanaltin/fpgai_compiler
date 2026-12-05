@@ -66,17 +66,26 @@ def report(saved, output):
             runs.pop(ident, None)
             statuses.append({"job": ident, "status": "NOT_AUDITED_COMPLETE",
                              "reason": str(error)})
-    for ident, candidate in runs.items():
-        meta = candidate["metadata"]
-        if meta["split"] == "train" or meta["method"] == "random":
-            continue
-        baseline_id = f"s{meta['seed']}_random_{meta['split']}"
-        if baseline_id not in runs:
-            continue
-        rows, summary = paired_summary(runs[baseline_id], candidate)
-        pair_rows.extend({**row, "baseline_job": baseline_id, "candidate_job": ident,
-                          "seed": meta["seed"], "split": meta["split"]} for row in rows)
-        pairs.append({"baseline_job": baseline_id, "candidate_job": ident, **summary})
+    # Matched within-seed/split pairs against every classical and untrained
+    # control, and between learned methods/representation ablations.
+    # This is descriptive and keeps censored outcomes; never aggregate
+    # heterogeneous absolute latency or claim statistical superiority.
+    from itertools import combinations
+    from ..agents.hardware_algorithms import NO_CHECKPOINT_METHODS
+    cohorts = {}
+    for ident, run in runs.items():
+        meta = run["metadata"]
+        if meta["split"] != "train":
+            cohorts.setdefault((meta["seed"], meta["split"]), []).append(ident)
+    for (seed, split), ids in sorted(cohorts.items()):
+        def order(ident):
+            method = runs[ident]["metadata"]["method"]
+            return (0 if method == "random" else 1 if method in NO_CHECKPOINT_METHODS else 2, ident)
+        for baseline_id, candidate_id in combinations(sorted(ids, key=order), 2):
+            rows, summary = paired_summary(runs[baseline_id], runs[candidate_id])
+            pair_rows.extend({**row, "baseline_job": baseline_id, "candidate_job": candidate_id,
+                              "seed": seed, "split": split} for row in rows)
+            pairs.append({"baseline_job": baseline_id, "candidate_job": candidate_id, **summary})
     summary = {"schema": "fpgai-research/hardware-rl-experiment-report/v1",
                "source_revision_sha": saved["source_revision_sha"],
                "native_calls_by_reporter": 0,

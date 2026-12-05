@@ -1,3 +1,10 @@
+## 2026-12-05 — HW-RL-17 foreground acceptance workflow (source only)
+
+- Added a one-command workstation CPU/source gate script: focused/full regressions, dependency and compiler binding checks, fresh six-graph catalog and actual source preflight. It never authorizes Vitis synthesis.
+- Added read-only experiment status, plus explicit exact-budget foreground bulk smoke. Completed jobs are independently audited and not rerun; existing partial jobs block automatic retry. No background execution. Full experiments remain individual authorized jobs after accepted smoke.
+- Experiment evidence reports now compare all available matched heldout methods within seed/split, including trained-vs-untrained and classical controls, preserving censoring and avoiding claims of statistical superiority.
+- New source and regression tests remain unexecuted on the user's workstation; no actual native experiment or publication readiness claimed.
+
 ## 2026-12-05 — HW-RL-16 native experiment acceptance (source only)
 
 - Default 40-call smoke stays available. Extended smoke now uses four calls per episode (104 total without representation ablations) to exercise actual adaptive acquisition after initial observations. Extended full budget remains 21,000 calls.

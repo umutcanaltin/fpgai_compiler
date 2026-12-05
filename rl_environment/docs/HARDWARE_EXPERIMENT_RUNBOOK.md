@@ -88,3 +88,15 @@ After this returns AUDITED_SMOKE_ACCEPTED, create a full plan using the same clo
     fpgai-rl-hardware-experiment --tasks build/hw13_catalog/tasks.json --root build/hw13_full_native --plan-file build/hw13_full_plan_accepted.json --profile full --smoke-plan build/hw12_smoke_plan.json
 
 Full job launch without the pinned accepted smoke is blocked. The installed Vitis path/version is checked before authorized full execution, and a storage floor is calculated from the largest actual smoke case. Retain the original case files, and use small authorized segments when disk capacity permits. Extended smoke requires four native calls per episode; e.g. one two-episode PPO training job needs eight calls, not four.
+
+## Workstation acceptance and one foreground smoke command (HW-RL-17)
+
+    python -m pip install -e '.[rl,onnx,test]'
+    bash scripts/run_hardware_rl_source_gate.sh build/hw17_smoke
+    python -m rl_environment.experiments.hardware_experiment --plan-file build/hw17_smoke_plan.json --status
+
+Only after successful CPU/source acceptance and checking the local Vitis setup and available disk, authorize the complete default smoke:
+
+    python -m rl_environment.experiments.hardware_experiment --plan-file build/hw17_smoke_plan.json --run-smoke --authorize-calls 40
+
+For extended controls, use a fresh prefix with --extended-controls; the planned budget is 104 calls (without representation ablations). Status lists the fresh-job remaining budget. A partially executed job must be independently inspected and explicitly resumed at a valid completed boundary before bulk smoke continues. Full launch remains per-job with pinned smoke acceptance.
