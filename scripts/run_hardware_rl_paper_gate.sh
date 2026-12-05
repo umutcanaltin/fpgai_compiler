@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Complete source-only paper qualification. No native experiment authorized.
+set -euo pipefail
+if [[ ! -f pyproject.toml || ! -d rl_environment || ! -d src/fpgai_research ]]; then
+  echo "Run from FPGAI repository root." >&2; exit 2
+fi
+if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+  echo "Tracked source dirty; refuse original setup." >&2; exit 2
+fi
+if [[ $# -lt 1 ]]; then
+  echo "Usage: bash scripts/run_hardware_rl_paper_gate.sh build/FRESH_ROOT [setup flags]" >&2; exit 2
+fi
+root="$1"; shift
+if [[ -z "$root" || "$root" == "/" || -e "$root" || -L "$root" ]]; then
+  echo "Require a fresh private build root." >&2; exit 2
+fi
+python -c 'import numpy, onnx, torch, gymnasium, pytest, matplotlib; print("Paper dependencies available")'
+python -m compileall -q rl_environment tests examples src/fpgai_research
+python -m pytest -q -rs tests/test_rl_hardware*.py tests/test_rl_full_hardware_space.py tests/test_rl_installed_cli_packaging.py
+python -m pytest -q -rs
+python -m rl_environment.runtime_contract
+python -m rl_environment.experiments.hardware_paper_setup --root "$root" "$@"
+python -m rl_environment.experiments.hardware_paper_setup --root "$root" --status
+echo "Source-only gate completed. Original native smoke and training remain unauthorized."

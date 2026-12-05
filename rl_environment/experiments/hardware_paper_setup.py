@@ -14,7 +14,10 @@ import shutil
 import sys
 
 from .hardware_campaign import read_tasks, source_preflight, _source_revision, _runtime_identity, _write_json_new
-from .hardware_experiment import build_plan, _compatible_smoke_plan
+from .hardware_experiment import (build_plan, _compatible_smoke_plan, _rebuild, experiment_status,
+                                  verify_smoke_acceptance, _case_bytes)
+from .hardware_campaign import _regular_file, _read_jsonl
+from ..evaluation.hardware_capacity import smoke_projection
 from .hardware_regimes import onnx_structure_sha256
 
 DEFAULT_SEEDS = (111, 222, 333, 444, 555)
@@ -117,9 +120,64 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
     return result
 
 
+def readiness(root):
+    """Revalidate both preregistered plans and receipts; no vendor processes."""
+    root = Path(root).expanduser().absolute()
+    saved = json.loads(_regular_file(root/"setup.json").read_text())
+    if saved.get("schema") != SCHEMA or saved.get("status") != "SOURCE_SETUP_COMPLETE_NATIVE_NOT_QUALIFIED":
+        raise ValueError("Missing complete original paper setup")
+    if saved["source_revision_sha"] != _source_revision() or saved["runtime_identity"] != _runtime_identity():
+        raise ValueError("Original setup source/runtime differs")
+    for kind in ("full","smoke"):
+        if _hash(saved[f"{kind}_catalog"]) != saved[f"{kind}_catalog_sha256"]:
+            raise ValueError("Original paper catalog changed")
+    rows = []
+    for reg in saved["registrations"]:
+        regime=reg["clock_regime"]
+        study=root/regime
+        plans={}
+        for kind in ("smoke","full"):
+            path=study/f"{kind}_plan.json"
+            receipt_path=study/f"{kind}_source_preflight.json"
+            if str(path)!=reg[f"{kind}_plan"] or _hash(path)!=reg[f"{kind}_plan_sha256"] or _hash(receipt_path)!=reg[f"{kind}_preflight_sha256"]:
+                raise ValueError("Original setup plan or source-preflight receipt changed")
+            plans[kind]=json.loads(_regular_file(path).read_text())
+            tasks=_rebuild(plans[kind])
+            preflight=json.loads(_regular_file(receipt_path).read_text())
+            if (preflight.get("status")!="SOURCE_PREFLIGHT_PASSED_NOT_NATIVE_QUALIFIED"
+                    or preflight.get("native_vitis_calls")!=0
+                    or {x["task_id"] for x in preflight["tasks"]}!={t.id for t in tasks}):
+                raise ValueError("Incomplete original setup source-preflight receipt")
+        _compatible_smoke_plan(plans["full"],_rebuild(plans["full"]))
+        smoke_status=experiment_status(plans["smoke"])
+        full_status=experiment_status(plans["full"])
+        row={"clock_regime":regime,"smoke_status":smoke_status,"full_status":full_status,
+             "smoke_accepted":False,"capacity_projection":None}
+        try:
+            acceptance=verify_smoke_acceptance(plans["smoke"])
+            row["smoke_accepted"]=True
+            sizes,durations=[],[]
+            for job in plans["smoke"]["jobs"]:
+                for trial in _read_jsonl(Path(job["root"])/"trials.jsonl"):
+                    case=Path(trial["native_case"])
+                    sizes.append(_case_bytes(case))
+                    record=json.loads(_regular_file(case/"vitis_invocation.json").read_text())
+                    durations.append(record.get("duration_seconds"))
+            row["capacity_projection"]=smoke_projection(sizes,durations,full_status["fresh_job_native_calls"],
+                                                        free_bytes=shutil.disk_usage(study).free)
+            row["smoke_acceptance"]=acceptance
+        except (ValueError,OSError,KeyError,TypeError,RuntimeError) as error:
+            row["remaining_gate_or_projection_blocker"]=str(error)
+        rows.append(row)
+    return {"status":"SOURCE_SETUP_REVALIDATED","native_calls_by_readiness":0,
+            "native_launches_authorized":False,"studies":rows,
+            "both_regimes_share_test_models_not_independent":True}
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", required=True)
+    p.add_argument("--status",action="store_true",help="Revalidate completed original setup and smoke-derived capacity; no native calls")
     p.add_argument("--seed", action="append", type=int)
     p.add_argument("--clock-regime", action="append", choices=("fixed","search"))
     p.add_argument("--catalog-seed",type=int,default=111)
@@ -130,6 +188,12 @@ def main(argv=None):
     p.add_argument("--samples-per-task",type=int,default=8)
     a=p.parse_args(argv)
     try:
+        if a.status:
+            if a.seed or a.clock_regime or a.mlp_directory or a.cnn_directory:
+                raise ValueError("Existing setup status uses pinned inputs")
+            result=readiness(a.root)
+            print(json.dumps(result,indent=2,sort_keys=True,allow_nan=False))
+            return 0
         result=setup(a.root, seeds=a.seed or DEFAULT_SEEDS,
                      clock_regimes=a.clock_regime or ("fixed","search"),
                      catalog_seed=a.catalog_seed,vitis=a.vitis,timeout=a.timeout,

@@ -28,6 +28,7 @@ rl = ["torch>=2.0", "gymnasium>=1.0,<2"]
 test = ["pytest>=7", "numpy>=1.24"]
 test-rl = ["pytest>=7", "torch>=2.0", "gymnasium>=1.0,<2"]
 reference = ["onnx>=1.14", "onnxruntime>=1.16"]
+paper = ["matplotlib>=3.7,<4"]
 comparison = ["hls4ml[onnx]==1.3.0", "onnx>=1.14"]
 
 [project.scripts]
@@ -48,6 +49,7 @@ fpgai-rl-hardware-compare = "rl_environment.hardware_compare:main"
 fpgai-rl-hardware-suite = "rl_environment.experiments.hardware_suite:main"
 fpgai-rl-hardware-experiment = "rl_environment.experiments.hardware_experiment:main"
 fpgai-rl-hardware-report = "rl_environment.experiments.hardware_report:main"
+fpgai-rl-hardware-publication = "rl_environment.experiments.hardware_publication:main"
 fpgai-diagnose = "fpgai_research.toolchains.diagnose:main"
 
 # fpgai_research is in the src/ layout; the historical RL package is
