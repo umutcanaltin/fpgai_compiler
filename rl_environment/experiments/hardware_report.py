@@ -175,6 +175,28 @@ def report(saved, output):
                        "budget": budget, "primary_endpoint": primary,
                        "status": "COMPLETE_MATCHED_COHORT" if stats is not None else "INCOMPLETE_MATCHED_COHORT",
                        **(stats or {})})
+    topology_rows = []
+    strata = saved.get("heldout_topology_stratum_by_task", {})
+    families = saved.get("operator_family_by_task", {})
+    for (split, baseline, candidate, budget), rows in sorted(grouped_budget.items()):
+        if (baseline, candidate) not in PRIMARY_CONTRASTS:
+            continue
+        final_budget = max(j["plan"]["original_vitis_calls_per_episode"]
+                           for j in saved["jobs"] if j["plan"]["split"] == split)
+        if budget != final_budget:
+            continue
+        expected = [t.id for t in tasks if t.split == split]
+        for dimension, labels in (("ordered_topology", strata), ("operator_family", families)):
+            for label in sorted({labels[t] for t in expected if t in labels}):
+                cohort = [t for t in expected if labels.get(t) == label]
+                values = [r for r in rows if r["task_id"] in cohort]
+                stats = summarize_budget(values, expected_seeds=saved["options"]["seeds"],
+                                         expected_tasks=cohort, request_intervals=False)
+                topology_rows.append({"split": split, "baseline": baseline, "candidate": candidate,
+                                      "budget": budget, "dimension": dimension, "stratum": label,
+                                      "registered_tasks": len(cohort),
+                                      "status": "COMPLETE_MATCHED_COHORT" if stats else "INCOMPLETE_MATCHED_COHORT",
+                                      **(stats or {})})
     primary_results = []
     if saved.get("options", {}).get("profile") == "full":
         for baseline, candidate in PRIMARY_CONTRASTS:
@@ -193,6 +215,7 @@ def report(saved, output):
                "registered_analysis": saved.get("registered_analysis"),
                "primary_test_endpoints": primary_results,
                "matched_budget_summary_rows": len(curves),
+               "secondary_topology_and_family_rows": len(topology_rows),
                "training_costs_included_in_evaluation_call_budget": False,
                "reported_vendor_duration_excludes_python_and_version_probe": True,
                "physical_fpga_measurements": False,
@@ -204,6 +227,7 @@ def report(saved, output):
     _csv(output / "paired_budget_trials.csv", budget_rows)
     _csv(output / "matched_budget_curves.csv", curves)
     _csv(output / "native_costs_by_treatment.csv", costs)
+    _csv(output / "heldout_strata.csv", topology_rows)
     _write_json_new(output / "summary.json", summary)
     return summary
 

@@ -49,3 +49,52 @@ def test_report_records_unrun_jobs_without_evidence(tmp_path, monkeypatch):
     assert result["complete_experiment"] is False
     assert json.loads((output / "summary.json").read_text()) == result
     assert (output / "trials.csv").read_text() == ""
+
+
+def test_diverse_catalog_has_registered_unseen_topologies_and_stress_samples(tmp_path):
+    from rl_environment.experiments.hardware_regimes import onnx_topology_sha256
+    manifest = make_catalog(tmp_path / "diverse", topology_diverse=True)
+    tasks = read_tasks(manifest)
+    plan = build_plan(tasks, tasks_path=manifest, root=tmp_path / "native",
+                      source_sha="a"*40, profile="full", seeds=[111,222,333],
+                      clock_regime="fixed", reward_mode="dense_latency",
+                      reward_reference_ns=10000., ablations=False,
+                      vitis="DO_NOT_CALL_VITIS", timeout=1)
+    test_tasks = [t for t in tasks if t.split == "test"]
+    strata = plan["heldout_topology_stratum_by_task"]
+    assert Counter(strata[t.id] for t in test_tasks) == {
+        "seen_ordered_topology": 10, "unseen_ordered_topology": 10}
+    assert plan["distinct_ordered_topologies_by_split"]["train"] == 6
+    assert len({onnx_structure_sha256(t.onnx) for t in tasks}) == 140
+    assert plan["total_native_call_budget"] == 17400
+    for task in tasks:
+        data = np.load(task.samples, allow_pickle=False)
+        assert len(data) == 8
+        assert np.all(data[0] == 0) and np.all(data[1] == .75) and np.all(data[2] == -.75)
+        assert plan["ordered_topology_sha256_by_task"][task.id] == onnx_topology_sha256(task.onnx)
+    assert not (tmp_path / "native").exists()
+
+
+def test_diverse_template_source_compilation(tmp_path):
+    # Test all eight distinct ordered templates against the real compiler,
+    # including the heldout skip and parallel branches. No native calls.
+    from fpgai_research.frontend.onnx import load_onnx
+    from rl_environment.environments.hardware_space import initial_state, validate_source
+    from fpgai_research.architecture.resolver import TargetLimits
+    manifest = make_catalog(tmp_path / "templates", topology_diverse=True,
+                           train_per_family=3, validation_per_family=3, test_per_family=2)
+    tasks = read_tasks(manifest)
+    from rl_environment.experiments.hardware_regimes import onnx_topology_sha256
+    seen = set()
+    for task in tasks:
+        digest = onnx_topology_sha256(task.onnx)
+        if digest in seen:
+            continue
+        seen.add(digest)
+        model = load_onnx(str(task.onnx))
+        state = initial_state(model, part=task.part, clock_ns=task.initial_clock_ns,
+                              resource_caps=task.resource_caps,
+                              max_absolute_error=task.max_absolute_error,
+                              limits=TargetLimits(max_parallel_units=task.max_parallel_units))
+        assert validate_source(state)["source_compilable"] is True
+    assert len(seen) == 8

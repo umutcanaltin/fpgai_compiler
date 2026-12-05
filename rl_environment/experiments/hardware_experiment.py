@@ -18,7 +18,7 @@ from .hardware_campaign import (
     campaign_plan, read_tasks, run_campaign, audit_campaign, source_preflight,
     _regular_file, _source_revision, _write_json_new, _read_jsonl,
 )
-from .hardware_regimes import onnx_structure_sha256, onnx_operator_family
+from .hardware_regimes import onnx_structure_sha256, onnx_operator_family, onnx_topology_sha256
 from ..agents.hardware_algorithms import BASELINE_METHODS, EXTENDED_BASELINES, NO_CHECKPOINT_METHODS
 from ..evaluation.hardware_statistics import analysis_contract
 
@@ -46,13 +46,21 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
     if any(len(v) < 2 for v in splits.values()):
         raise ValueError("Every split needs at least two graph tasks")
     hashes = {}
+    topologies = {}
+    families = {}
     split_hashes = {k: set() for k in splits}
     for task in tasks:
         digest = onnx_structure_sha256(task.onnx)
         if digest in hashes:
             raise ValueError("Experiment requires unique graph structures, not merely different weights")
         hashes[digest] = task.id
+        topologies[task.id] = onnx_topology_sha256(task.onnx)
+        families[task.id] = onnx_operator_family(task.onnx)
         split_hashes[task.split].add(digest)
+    train_topologies = {topologies[t.id] for t in splits["train"]}
+    heldout_strata = {t.id: ("seen_ordered_topology" if topologies[t.id] in train_topologies
+                             else "unseen_ordered_topology")
+                      for t in tasks if t.split != "train"}
     if profile == "smoke" and any(len(v) != 2 for v in splits.values()):
         raise ValueError("Smoke uses exactly two tasks per split; use the six-graph demo catalog")
     if profile == "full" and len(split_hashes["train"]) < 100:
@@ -136,6 +144,11 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         "task_manifest_sha256": sha256(_regular_file(tasks_path).read_bytes()).hexdigest(),
         "task_definitions": [t.metadata() for t in tasks],
         "graph_sha256_by_task": {task_id: digest for digest, task_id in hashes.items()},
+        "ordered_topology_sha256_by_task": topologies,
+        "operator_family_by_task": families,
+        "heldout_topology_stratum_by_task": heldout_strata,
+        "distinct_ordered_topologies_by_split": {split: len({topologies[t.id] for t in cohort})
+                                                  for split, cohort in splits.items()},
         "root": str(root), "options": options, "jobs": jobs,
         "registered_analysis": analysis_contract(),
         "smoke_plan_sha256": smoke_hash,

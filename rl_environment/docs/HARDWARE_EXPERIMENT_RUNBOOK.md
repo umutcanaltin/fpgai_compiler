@@ -112,3 +112,9 @@ The source acceptance command also needs g++ (host-float verification). It gener
 ## Paper analysis endpoints (HW-RL-20)
 
 `fpgai-rl-hardware-report` now exports `paired_budget_trials.csv`, `matched_budget_curves.csv`, and `native_costs_by_treatment.csv` in addition to earlier outputs. The two preregistered primary test contrasts are PPO against random and untrained GNN, not the most favorable post-hoc pair. The final-budget feasibility-first win score retains infeasible cases; the conditional geometric ratio is not an all-case speedup. Crossed bootstrap intervals require at least five seeds and ten graphs and are exploratory, not simultaneous or confirmatory. Three-seed plans remain descriptive; explicitly add --seed 111 --seed 222 --seed 333 --seed 444 --seed 555 for a five-seed full plan if the budget permits. Training costs are reported separately from the identical heldout evaluation budget. No fabricated point values for missing or infeasible graphs.
+
+## Topology-diverse paper benchmark (HW-RL-21)
+
+    python -m examples.make_hw_rl_benchmark_catalog build/hw21_diverse_catalog --topology-diverse --seed 111 --clock-ns 32
+
+This produces the same 100/20/20 graph counts and nominal native call budgets, now covering eight ordered topology skeletons and eight reference inputs per graph. Exactly half the default heldout test tasks use reserved parallel dense or residual convolution skeletons. Source-only descriptors appear in catalog_description.json; plan creation independently derives and pins the graph/topology fingerprints and heldout strata. Run the normal full source preflight and smoke gate before any native execution. Report heldout_strata.csv separately from the primary all-test-graph endpoints. These are synthetic architectures, not trained-model accuracy benchmarks; no claim of generalization to arbitrary ONNX or unseen operator families.

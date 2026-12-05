@@ -17,6 +17,19 @@ CLOCK_REGIMES = ("search", "fixed", "task_fixed")
 
 
 def onnx_structure_sha256(path) -> str:
+    return _graph_sha256(path, topology_only=False)
+
+
+def onnx_topology_sha256(path) -> str:
+    """Ordered operator/connectivity skeleton, omitting tensor sizes/attributes.
+
+    This is stricter than a shape change, but not a canonical graph
+    isomorphism test or evidence of an unseen operator family.
+    """
+    return _graph_sha256(path, topology_only=True)
+
+
+def _graph_sha256(path, *, topology_only) -> str:
     """Fingerprint operator graph/shape, excluding initializer *values*.
 
     This is a conservative structural discriminator, not proof of independent
@@ -26,6 +39,9 @@ def onnx_structure_sha256(path) -> str:
 
     model = onnx.load(str(path), load_external_data=False)
     graph = model.graph
+    if topology_only and any(a.type in (onnx.AttributeProto.GRAPH, onnx.AttributeProto.GRAPHS)
+                             for n in graph.node for a in n.attribute):
+        raise ValueError("Nested control-flow topology is not supported")
 
     def shape(value):
         t = value.type
@@ -51,7 +67,7 @@ def onnx_structure_sha256(path) -> str:
         if not tensor:
             return ("optional",)
         if tensor in weights:
-            return ("parameter", weights[tensor])
+            return ("parameter",) if topology_only else ("parameter", weights[tensor])
         if tensor in input_indices:
             return ("input", input_indices[tensor])
         if tensor in producers:
@@ -84,7 +100,7 @@ def onnx_structure_sha256(path) -> str:
     for i, node in enumerate(graph.node):
         dependencies = tuple(source(name) for name in node.input)
         nodes.append((node.domain, node.op_type, dependencies,
-                      tuple(sorted(attribute(a) for a in node.attribute)),
+                      () if topology_only else tuple(sorted(attribute(a) for a in node.attribute)),
                       len(node.output)))
         for j, name in enumerate(node.output):
             if not name:
@@ -93,9 +109,9 @@ def onnx_structure_sha256(path) -> str:
                 raise ValueError("ONNX graph has duplicate tensor producers")
             producers[name] = (i, j)
     payload = {
-        "inputs": [shape(v) for v in inputs],
+        "inputs": [None if topology_only else shape(v) for v in inputs],
         "nodes": nodes,
-        "outputs": [(source(v.name), shape(v)) for v in graph.output],
+        "outputs": [(source(v.name), None if topology_only else shape(v)) for v in graph.output],
     }
     return sha256(json.dumps(payload, sort_keys=True,
                              separators=(",", ":"), allow_nan=False).encode()).hexdigest()
