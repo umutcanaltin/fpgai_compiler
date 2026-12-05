@@ -1,0 +1,47 @@
+name: FPGAI hardware RL CPU qualification
+
+on:
+  push:
+    branches:
+      - feature/rl-hardware-knobs-environment-20261104
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hardware-rl-cpu-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      PYTHONHASHSEED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU research dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[rl,onnx,test,paper]'
+          python -c 'import numpy, onnx, torch, gymnasium, pytest, matplotlib; print(torch.__version__, onnx.__version__, gymnasium.__version__)'
+      - name: Assert native vendor tools absent
+        run: |
+          ! command -v vitis_hls
+          ! command -v vivado
+      - name: Compile Python sources and verify original compiler binding
+        run: |
+          python -m compileall -q rl_environment tests examples src/fpgai_research
+          python -m rl_environment.runtime_contract
+      - name: Hardware RL CPU regressions
+        run: python -m pytest -q -rs tests/test_rl_hardware*.py tests/test_rl_full_hardware_space.py tests/test_rl_installed_cli_packaging.py
+      - name: Full repository CPU regression
+        run: python -m pytest -q -rs
