@@ -8,14 +8,17 @@ from __future__ import annotations
 import argparse
 from hashlib import sha256
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 import sys
 
 from .hardware_campaign import (
     campaign_plan, read_tasks, run_campaign, audit_campaign, source_preflight,
-    _regular_file, _source_revision, _write_json_new,
+    _regular_file, _source_revision, _write_json_new, _read_jsonl,
 )
-from .hardware_regimes import onnx_structure_sha256
+from .hardware_regimes import onnx_structure_sha256, onnx_operator_family
 from ..agents.hardware_algorithms import BASELINE_METHODS, EXTENDED_BASELINES, NO_CHECKPOINT_METHODS
 
 SCHEMA = "fpgai-research/hardware-rl-experiment/v1"
@@ -25,7 +28,7 @@ CONTROLS = ("random", "local_adaptive", "bayes_linear", "untrained_gnn")
 
 def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                clock_regime, reward_mode, reward_reference_ns, ablations,
-               vitis, timeout, extended_controls=False):
+               vitis, timeout, extended_controls=False, smoke_plan_file=None):
     if profile not in ("smoke", "full"):
         raise ValueError("Unknown experiment profile")
     if (not seeds or len(set(seeds)) != len(seeds)
@@ -58,7 +61,15 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
     # Use every training graph at least once. Never describe repetitions as
     # independent graph generalization.
     train_episodes = len(splits["train"])
-    calls = 2 if profile == "smoke" else 10
+    # Extended acquisition controls need more than two calls to exercise
+    # their adaptive selection after initial observations.
+    calls = (4 if extended_controls else 2) if profile == "smoke" else 10
+    smoke_path = (Path(smoke_plan_file).expanduser().absolute()
+                  if smoke_plan_file is not None else None)
+    if smoke_path is not None and profile != "full":
+        raise ValueError("Only a full plan may reference a prior smoke plan")
+    smoke_hash = (sha256(_regular_file(smoke_path).read_bytes()).hexdigest()
+                  if smoke_path is not None else None)
     root = Path(root).expanduser().absolute()
     tasks_path = Path(tasks_path).expanduser().absolute()
     treatments = [(m, m, True, True) for m in LEARNED]
@@ -114,7 +125,8 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
     options = dict(profile=profile, seeds=list(seeds), clock_regime=clock_regime,
                    reward_mode=reward_mode, reward_reference_ns=reward_reference_ns,
                    ablations=ablations, vitis=vitis, timeout=timeout,
-                   extended_controls=extended_controls)
+                   extended_controls=extended_controls,
+                   smoke_plan_file=str(smoke_path) if smoke_path is not None else None)
     counts = {split: sum(j["plan"]["planned_max_original_vitis_calls"]
                         for j in jobs if j["plan"]["split"] == split)
               for split in splits}
@@ -124,6 +136,8 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         "task_definitions": [t.metadata() for t in tasks],
         "graph_sha256_by_task": {task_id: digest for digest, task_id in hashes.items()},
         "root": str(root), "options": options, "jobs": jobs,
+        "smoke_plan_sha256": smoke_hash,
+        "full_native_execution_requires_accepted_smoke": profile == "full",
         "distinct_graphs_by_split": {k: len(v) for k, v in split_hashes.items()},
         "native_calls_by_split": counts, "total_native_call_budget": sum(counts.values()),
         "native_calls_by_planner": 0, "automatic_resume_supported": False,
@@ -160,6 +174,121 @@ def audit_job(job, tasks):
     return receipt
 
 
+def _case_tool_identity(trials):
+    """Read original audited invocation identity; no vendor calls."""
+    identities = set()
+    for trial in trials:
+        invocation = json.loads(_regular_file(Path(trial["native_case"]) / "vitis_invocation.json").read_text())
+        version = invocation.get("tool_version_output")
+        exe = invocation.get("executable")
+        if not isinstance(version, str) or not version.strip() or not isinstance(exe, str) or not Path(exe).is_absolute():
+            raise ValueError("Original Vitis executable/version provenance missing")
+        identities.add((exe, version))
+    if len(identities) != 1:
+        raise ValueError("Original cases use differing Vitis versions/executables")
+    exe, version = next(iter(identities))
+    return {"executable": exe, "version_output": version}
+
+
+def _case_bytes(case):
+    total = 0
+    for directory, _, files in os.walk(case, followlinks=False):
+        for name in files:
+            p = Path(directory) / name
+            if not p.is_symlink() and p.is_file():
+                total += p.stat().st_size
+    return total
+
+
+def verify_smoke_acceptance(saved):
+    """Require audited measurement and feasible coverage, not favorable learning."""
+    tasks = _rebuild(saved)
+    if saved["options"]["profile"] != "smoke":
+        raise ValueError("Smoke acceptance requires the original smoke profile")
+    families = {t.id: onnx_operator_family(t.onnx) for t in tasks}
+    coverage, identities, sizes, job_receipts = set(), [], [], []
+    qualified = 0
+    for job in saved["jobs"]:
+        verdict = audit_job(job, tasks)
+        trials = _read_jsonl(Path(job["root"]) / "trials.jsonl")
+        identities.append(_case_tool_identity(trials))
+        for trial in trials:
+            sizes.append(_case_bytes(Path(trial["native_case"])))
+            if trial["qualified"] is True:
+                qualified += 1
+                coverage.add((job["plan"]["split"], families[trial["task_id"]]))
+        job_receipts.append({"job": job["id"],
+                             "native_cases": verdict["original_native_cases_replayed"],
+                             "qualified_cases": verdict["qualified_cases"]})
+    required = {(t.split, families[t.id]) for t in tasks if t.split != "test"}
+    if not required <= coverage:
+        raise ValueError(f"Smoke lacks qualified split/family coverage: {sorted(required-coverage)}")
+    if not identities or any(i != identities[0] for i in identities):
+        raise ValueError("Smoke jobs use differing original Vitis tool identities")
+    if len(sizes) != saved["total_native_call_budget"] or max(sizes, default=0) <= 0:
+        raise ValueError("Original smoke case inventory/size differs from preregistered budget")
+    return {"status": "AUDITED_SMOKE_ACCEPTED",
+            "source_revision_sha": saved["source_revision_sha"],
+            "qualified_calls": qualified, "original_calls": len(sizes),
+            "coverage": [list(x) for x in sorted(coverage)],
+            "largest_observed_case_bytes": max(sizes),
+            "total_observed_case_bytes": sum(sizes),
+            "tool_identity": identities[0], "jobs": job_receipts,
+            "vendor_calls_by_acceptance": 0, "learning_superiority_claimed": False}
+
+
+def _full_acceptance(saved, tasks):
+    if saved["options"]["profile"] != "full":
+        return None
+    smoke_path = saved["options"].get("smoke_plan_file")
+    if not smoke_path:
+        raise ValueError("Full native launch requires a pinned --smoke-plan")
+    raw = _regular_file(Path(smoke_path)).read_bytes()
+    if sha256(raw).hexdigest() != saved["smoke_plan_sha256"]:
+        raise ValueError("Original smoke plan bytes changed")
+    smoke = json.loads(raw)
+    if smoke.get("options", {}).get("profile") != "smoke":
+        raise ValueError("Full study requires a distinct smoke profile")
+    for key in ("clock_regime", "reward_mode", "reward_reference_ns",
+                "ablations", "extended_controls", "vitis", "timeout"):
+        if smoke["options"].get(key) != saved["options"].get(key):
+            raise ValueError(f"Smoke and full study protocol differ: {key}")
+    smoke_tasks = _rebuild(smoke)
+    def cohort(t):
+        return (t.part, t.resource_caps, t.max_absolute_error, t.max_parallel_units,
+                t.initial_clock_ns if saved["options"]["clock_regime"] == "fixed" else None)
+    if {cohort(t) for t in tasks} != {cohort(t) for t in smoke_tasks}:
+        raise ValueError("Smoke and full hardware constraints differ")
+    exposed = {onnx_structure_sha256(t.onnx) for t in smoke_tasks if t.split != "test"}
+    heldout = {onnx_structure_sha256(t.onnx) for t in tasks if t.split != "train"}
+    if exposed & heldout:
+        raise ValueError("Smoke-exposed graph overlaps the full heldout cohort")
+    return verify_smoke_acceptance(smoke)
+
+
+def _check_full_launch(acceptance, *, vitis, root, calls):
+    """Only explicit native launch may probe the installed vendor version."""
+    resolved = shutil.which(vitis)
+    identity = acceptance["tool_identity"]
+    if resolved is None or str(Path(resolved).resolve()) != identity["executable"]:
+        raise ValueError("Installed Vitis executable differs from accepted smoke")
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
+    probe = subprocess.run([resolved, "-version"], text=True, capture_output=True,
+                           timeout=30, check=False, env=env)
+    if probe.returncode != 0 or (probe.stdout or probe.stderr)[:4096] != identity["version_output"]:
+        raise ValueError("Installed Vitis version differs from accepted smoke")
+    location = Path(root).absolute()
+    while not location.exists():
+        location = location.parent
+    # Smoke-derived storage floor, not a guarantee of full case size.
+    minimum = (3 * acceptance["largest_observed_case_bytes"] * calls + 1) // 2 + 1024**3
+    available = shutil.disk_usage(location).free
+    if available < minimum:
+        raise ValueError(f"Insufficient disk for authorized segment: need at least {minimum}, free {available}")
+    return {"free_bytes": available, "smoke_based_minimum_free_bytes": minimum}
+
+
 def execute_job(saved, ident, authorized_calls, *, resume=False, stop_after_episodes=None):
     tasks = _rebuild(saved)
     by_id = {j["id"]: j for j in saved["jobs"]}
@@ -175,12 +304,15 @@ def execute_job(saved, ident, authorized_calls, *, resume=False, stop_after_epis
             raise ValueError("Exact preregistered job-call authorization required")
         if Path(job["root"]).exists() or Path(job["root"]).is_symlink():
             raise FileExistsError("Original native job already exists; audit or explicitly resume")
-    from shutil import which
-    if which(saved["options"]["vitis"]) is None:
+    if shutil.which(saved["options"]["vitis"]) is None:
         raise FileNotFoundError("Configured original Vitis executable is unavailable")
     for dependency in job["requires"]:
         predecessor = by_id[dependency]
         audit_job(predecessor, tasks)
+    acceptance = _full_acceptance(saved, tasks)
+    storage = (_check_full_launch(acceptance, vitis=saved["options"]["vitis"],
+                                  root=job["root"], calls=authorized_calls)
+               if acceptance is not None else None)
     result = run_campaign(
         tasks=tasks, plan=plan, output_root=job["root"],
         authorized_calls=authorized_calls,
@@ -193,12 +325,18 @@ def execute_job(saved, ident, authorized_calls, *, resume=False, stop_after_epis
         audit = audit_campaign(root=job["root"], tasks=tasks, allow_incomplete=True)
     else:
         audit = audit_job(job, tasks)
-    return {"job": ident, "native_summary": result, "independent_audit": audit}
+    if acceptance is not None:
+        trials = _read_jsonl(Path(job["root"]) / "trials.jsonl")
+        if _case_tool_identity(trials) != acceptance["tool_identity"]:
+            raise ValueError("Original full-study Vitis identity changed relative to smoke")
+    return {"job": ident, "native_summary": result, "independent_audit": audit,
+            "full_launch_storage_check": storage}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tasks")
+    parser.add_argument("--smoke-plan", help="Pin an accepted original smoke plan for full native execution")
     parser.add_argument("--root", help="Prospective native experiment root")
     parser.add_argument("--plan-file", required=True, help="Create-only preregistered plan JSON")
     parser.add_argument("--profile", choices=("smoke", "full"), default="smoke")
@@ -214,6 +352,7 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--run-job", help="Execute ONE preregistered foreground job")
     mode.add_argument("--audit-job", help="Audit ONE existing original job, zero Vitis calls")
+    mode.add_argument("--acceptance", action="store_true", help="Read-only audit of all original smoke jobs")
     mode.add_argument("--resume-job", help="Continue ONE job from an independently audited episode boundary")
     parser.add_argument("--stop-after-episodes", type=int)
     parser.add_argument("--authorize-calls", type=int)
@@ -222,14 +361,18 @@ def main(argv=None):
         path = Path(args.plan_file).expanduser().absolute()
         if args.stop_after_episodes is not None and not (args.run_job or args.resume_job):
             raise ValueError("Segment size requires run/resume job")
-        if args.run_job or args.audit_job or args.resume_job:
+        if args.run_job or args.audit_job or args.resume_job or args.acceptance:
             saved = json.loads(_regular_file(path).read_text())
-            if args.tasks or args.root:
-                raise ValueError("Existing plan pins original manifest and root")
+            if args.tasks or args.root or args.smoke_plan:
+                raise ValueError("Existing plan pins original manifest, root and smoke reference")
             if args.run_job or args.resume_job:
                 result = execute_job(saved, args.run_job or args.resume_job,
                                      args.authorize_calls, resume=bool(args.resume_job),
                                      stop_after_episodes=args.stop_after_episodes)
+            elif args.acceptance:
+                if args.authorize_calls is not None:
+                    raise ValueError("Read-only acceptance needs no native call authorization")
+                result = verify_smoke_acceptance(saved)
             else:
                 if args.authorize_calls is not None:
                     raise ValueError("Read-only audit needs no native call authorization")
@@ -252,11 +395,12 @@ def main(argv=None):
                 reward_reference_ns=args.reward_reference_ns, ablations=args.ablations,
                 vitis=args.vitis, timeout=args.timeout,
                 extended_controls=args.extended_controls,
+                smoke_plan_file=args.smoke_plan,
             )
             preflight = source_preflight(
                 tasks, clock_regime=args.clock_regime, reward_mode=args.reward_mode,
                 reward_reference_ns=args.reward_reference_ns,
-                calls_per_episode=2 if args.profile == "smoke" else 10,
+                calls_per_episode=saved["jobs"][0]["plan"]["original_vitis_calls_per_episode"],
             )
             _write_json_new(path, saved)
             result = {"plan_file": str(path), "preflight": preflight,
@@ -267,7 +411,7 @@ def main(argv=None):
                                for j in saved["jobs"]]}
         print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
         return 0
-    except (OSError, RuntimeError, TypeError, ValueError, KeyError) as exc:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
         print(f"Hardware experiment stopped: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
 

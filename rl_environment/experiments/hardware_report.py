@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sys
 from collections import Counter
-from .hardware_experiment import _rebuild, audit_job
+from .hardware_experiment import _rebuild, audit_job, _full_acceptance, _case_tool_identity
 from .hardware_campaign import _read_jsonl, _regular_file, _write_json_new
 from ..evaluation.hardware_compare import paired_summary
 
@@ -24,6 +24,8 @@ def _csv(path, rows):
 
 def report(saved, output):
     tasks = _rebuild(saved)
+    acceptance = (_full_acceptance(saved, tasks)
+                  if saved.get("options", {}).get("profile") == "full" else None)
     output = Path(output).expanduser()
     if output.exists() or output.is_symlink():
         raise FileExistsError("Evidence export is create-only")
@@ -38,6 +40,8 @@ def report(saved, output):
             meta = json.loads(_regular_file(root / "campaign.json").read_text())
             episodes = _read_jsonl(root / "episodes.jsonl")
             trials = _read_jsonl(root / "trials.jsonl")
+            if acceptance is not None and _case_tool_identity(trials) != acceptance["tool_identity"]:
+                raise ValueError("Original full-study tool identity differs from accepted smoke")
             grouped = {}
             for trial in trials:
                 grouped.setdefault(trial["episode"], []).append(trial)

@@ -57,10 +57,65 @@ def test_optional_extended_controls_match_heldout_schedule(tmp_path):
         reward_reference_ns=10000., ablations=False,
         vitis="DO_NOT_CALL_VITIS", timeout=1, extended_controls=True)
     jobs = {j["id"]: j for j in plan["jobs"]}
-    assert plan["total_native_call_budget"] == 52
+    assert plan["total_native_call_budget"] == 104
+    assert jobs["s111_gp_ucb_validation"]["plan"]["original_vitis_calls_per_episode"] == 4
     for name in ("gp_ucb", "parzen_local", "elite_mutation"):
         control = jobs[f"s111_{name}_validation"]
         assert control["plan"]["schedule"] == jobs["s111_random_validation"]["plan"]["schedule"]
         assert control["plan"]["baseline_adapts_within_episode"] is True
         assert control["plan"]["checkpoint_loaded_for_frozen_evaluation"] is None
         assert control["stochastic_evaluation"] is False
+
+
+def test_full_execution_gate_requires_pinned_smoke():
+    saved = {"options": {"profile": "full", "smoke_plan_file": None}}
+    with pytest.raises(ValueError, match="pinned --smoke-plan"):
+        experiment._full_acceptance(saved, ())
+
+
+def test_tool_identity_refuses_missing_or_mixed_versions(tmp_path):
+    import json
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    for case, version in ((a, "Vitis HLS 2023.2"), (b, "Vitis HLS 2024.2")):
+        (case / "vitis_invocation.json").write_text(json.dumps({
+            "tool_version_output": version, "executable": "/opt/vitis_hls"}))
+    assert experiment._case_tool_identity([{"native_case": str(a)}])["version_output"] == "Vitis HLS 2023.2"
+    with pytest.raises(ValueError, match="differing"):
+        experiment._case_tool_identity([{"native_case": str(a)}, {"native_case": str(b)}])
+    (a / "vitis_invocation.json").write_text("{}")
+    with pytest.raises(ValueError, match="provenance missing"):
+        experiment._case_tool_identity([{"native_case": str(a)}])
+
+
+def test_smoke_coverage_gate_no_positive_learning_requirement(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    tasks = (SimpleNamespace(id="a", split="train", onnx=Path("dense")),
+             SimpleNamespace(id="b", split="validation", onnx=Path("conv")))
+    monkeypatch.setattr(experiment, "_rebuild", lambda saved: tasks)
+    monkeypatch.setattr(experiment, "onnx_operator_family", lambda path: path.name)
+    monkeypatch.setattr(experiment, "audit_job", lambda *a: {
+        "original_native_cases_replayed": 1, "qualified_cases": 1})
+    jobs = []
+    for task in tasks:
+        root = tmp_path / task.id
+        root.mkdir()
+        case = root / "case"
+        case.mkdir()
+        (case / "vitis_invocation.json").write_text(json.dumps({
+            "tool_version_output": "Vitis HLS 2023.2", "executable": "/opt/vitis_hls"}))
+        (root / "trials.jsonl").write_text(json.dumps({
+            "native_case": str(case), "task_id": task.id, "qualified": True}) + "\n")
+        jobs.append({"id": task.id, "root": str(root), "plan": {"split": task.split}})
+    saved = {"source_revision_sha": "a"*40, "options": {"profile": "smoke"},
+             "jobs": jobs, "total_native_call_budget": 2}
+    assert experiment.verify_smoke_acceptance(saved)["status"] == "AUDITED_SMOKE_ACCEPTED"
+    root = tmp_path / "b"
+    trial = json.loads((root / "trials.jsonl").read_text())
+    trial["qualified"] = False
+    (root / "trials.jsonl").write_text(json.dumps(trial) + "\n")
+    with pytest.raises(ValueError, match="coverage"):
+        experiment.verify_smoke_acceptance(saved)

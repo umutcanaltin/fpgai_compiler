@@ -77,4 +77,14 @@ Use the exact original plan and source, not a new output directory. Resume only 
 
 ## Optional extended classical controls (HW-RL-15)
 
-Add `--extended-controls` to both smoke and full plan creation to include GP-UCB, local Parzen density search and elite proposal-context mutation. These are source-local sequential controls and not a claim of global architecture-space search. The default 40-call smoke remains available; extended smoke costs 52 calls and extended full costs 21,000 (no representation ablations). Inspect the exact preregistered budget.
+Add `--extended-controls` to both smoke and full plan creation to include GP-UCB, local Parzen density search and elite proposal-context mutation. These are source-local sequential controls and not a claim of global architecture-space search. The default 40-call smoke remains available; extended smoke costs 104 calls (four calls per episode) and extended full costs 21,000 (no representation ablations). Inspect the exact preregistered budget.
+
+## Required full-study acceptance (HW-RL-16)
+
+    fpgai-rl-hardware-experiment --plan-file build/hw12_smoke_plan.json --acceptance
+
+After this returns AUDITED_SMOKE_ACCEPTED, create a full plan using the same clock, reward, ablation and control flags as the smoke plan, plus:
+
+    fpgai-rl-hardware-experiment --tasks build/hw13_catalog/tasks.json --root build/hw13_full_native --plan-file build/hw13_full_plan_accepted.json --profile full --smoke-plan build/hw12_smoke_plan.json
+
+Full job launch without the pinned accepted smoke is blocked. The installed Vitis path/version is checked before authorized full execution, and a storage floor is calculated from the largest actual smoke case. Retain the original case files, and use small authorized segments when disk capacity permits. Extended smoke requires four native calls per episode; e.g. one two-episode PPO training job needs eight calls, not four.
