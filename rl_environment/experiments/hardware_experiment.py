@@ -20,6 +20,7 @@ from .hardware_campaign import (
 )
 from .hardware_regimes import onnx_structure_sha256, onnx_operator_family
 from ..agents.hardware_algorithms import BASELINE_METHODS, EXTENDED_BASELINES, NO_CHECKPOINT_METHODS
+from ..evaluation.hardware_statistics import analysis_contract
 
 SCHEMA = "fpgai-research/hardware-rl-experiment/v1"
 LEARNED = ("actor_critic", "reinforce", "ppo")
@@ -136,6 +137,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         "task_definitions": [t.metadata() for t in tasks],
         "graph_sha256_by_task": {task_id: digest for digest, task_id in hashes.items()},
         "root": str(root), "options": options, "jobs": jobs,
+        "registered_analysis": analysis_contract(),
         "smoke_plan_sha256": smoke_hash,
         "full_native_execution_requires_accepted_smoke": profile == "full",
         "distinct_graphs_by_split": {k: len(v) for k, v in split_hashes.items()},

@@ -5,10 +5,12 @@ import csv
 import json
 from pathlib import Path
 import sys
+from math import isfinite
 from collections import Counter
 from .hardware_experiment import _rebuild, audit_job, _full_acceptance, _case_tool_identity
 from .hardware_campaign import _read_jsonl, _regular_file, _write_json_new
 from ..evaluation.hardware_compare import paired_summary
+from ..evaluation.hardware_statistics import PRIMARY_CONTRASTS, paired_budget_rows, summarize_budget
 
 
 def _csv(path, rows):
@@ -20,6 +22,57 @@ def _csv(path, rows):
             for row in rows:
                 writer.writerow({k: json.dumps(v, sort_keys=True, allow_nan=False)
                                  if isinstance(v, (dict, list)) else v for k, v in row.items()})
+
+
+def _vendor_seconds(trials):
+    """Descriptive recorded vendor subprocess duration; no wall-time extrapolation."""
+    seconds = []
+    for trial in trials:
+        record = json.loads(_regular_file(Path(trial["native_case"]) / "vitis_invocation.json").read_text())
+        duration = record.get("duration_seconds")
+        if type(duration) not in (int, float) or not isfinite(duration) or duration < 0:
+            return None
+        seconds.append(float(duration))
+    return sum(seconds)
+
+
+def _treatment(job):
+    plan = job["plan"]
+    prefix, suffix = f"s{plan['seed']}_", f"_{plan['split']}"
+    if not job["id"].startswith(prefix) or not job["id"].endswith(suffix):
+        raise ValueError("Original job treatment label is not canonical")
+    return job["id"][len(prefix):-len(suffix)]
+
+
+def _cost_rows(saved, runs):
+    cohorts = {}
+    for job in saved["jobs"]:
+        if "plan" not in job:
+            continue
+        p = job["plan"]
+        key = (p["seed"], _treatment(job))
+        row = cohorts.setdefault(key, {"seed": key[0], "treatment": key[1],
+                                      "planned_training_calls": 0, "planned_validation_calls": 0,
+                                      "planned_test_calls": 0, "audited_training_calls": 0,
+                                      "audited_validation_calls": 0, "audited_test_calls": 0,
+                                      "planned_jobs": 0, "audited_jobs": 0,
+                                      "recorded_vendor_seconds": 0.})
+        split = "training" if p["split"] == "train" else p["split"]
+        row[f"planned_{split}_calls"] += p["planned_max_original_vitis_calls"]
+        row["planned_jobs"] += 1
+        if job["id"] in runs:
+            run = runs[job["id"]]
+            row[f"audited_{split}_calls"] += run["audit"]["original_native_cases_replayed"]
+            row["audited_jobs"] += 1
+            if row["recorded_vendor_seconds"] is None or run["recorded_vendor_seconds"] is None:
+                row["recorded_vendor_seconds"] = None
+            else:
+                row["recorded_vendor_seconds"] += run["recorded_vendor_seconds"]
+    for row in cohorts.values():
+        row["complete"] = row["planned_jobs"] == row["audited_jobs"]
+        row["audited_total_calls"] = sum(row[f"audited_{s}_calls"] for s in ("training", "validation", "test"))
+        row["planned_total_calls"] = sum(row[f"planned_{s}_calls"] for s in ("training", "validation", "test"))
+    return list(cohorts.values())
 
 
 def report(saved, output):
@@ -47,21 +100,27 @@ def report(saved, output):
                 grouped.setdefault(trial["episode"], []).append(trial)
             failures = Counter(gate for row in trials
                                for gate in row["original_audit"]["gate_failures"])
-            runs[ident] = {"metadata": meta, "episodes": episodes,
-                           "trials_by_episode": grouped, "audit": verdict, "root": str(root)}
-            statuses.append({"job": ident, "status": "AUDITED_COMPLETE",
+            vendor_seconds = _vendor_seconds(trials)
+            status = {"job": ident, "status": "AUDITED_COMPLETE",
                              "native_calls": len(trials),
                              "qualified_calls": sum(bool(t["qualified"]) for t in trials),
                              "feasible_episode_count": sum(e["best_qualified_latency_ns"] is not None for e in episodes),
-                             "gate_failure_counts": dict(failures)})
+                             "gate_failure_counts": dict(failures),
+                             "recorded_vendor_seconds": vendor_seconds}
             prefix = {"job": ident, "seed": meta["seed"], "method": meta["method"],
                       "split": meta["split"]}
-            trial_rows.extend({**t, **prefix} for t in trials)
+            local_episodes = []
             for i, episode in enumerate(episodes):
                 window = episodes[max(0, i-19):i+1]
                 denominator = sum(e["native_calls"] for e in window)
-                episode_rows.append({**episode, **prefix,
+                local_episodes.append({**episode, **prefix,
                                      "rolling_20_qualified_fraction": sum(e["qualified_calls"] for e in window)/denominator})
+            runs[ident] = {"metadata": meta, "episodes": episodes,
+                           "trials_by_episode": grouped, "audit": verdict, "root": str(root),
+                           "recorded_vendor_seconds": vendor_seconds}
+            statuses.append(status)
+            trial_rows.extend({**t, **prefix} for t in trials)
+            episode_rows.extend(local_episodes)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
             runs.pop(ident, None)
             statuses.append({"job": ident, "status": "NOT_AUDITED_COMPLETE",
@@ -73,6 +132,8 @@ def report(saved, output):
     from itertools import combinations
     from ..agents.hardware_algorithms import NO_CHECKPOINT_METHODS
     cohorts = {}
+    job_index = {j["id"]: j for j in saved["jobs"]}
+    budget_rows = []
     for ident, run in runs.items():
         meta = run["metadata"]
         if meta["split"] != "train":
@@ -86,18 +147,63 @@ def report(saved, output):
             pair_rows.extend({**row, "baseline_job": baseline_id, "candidate_job": candidate_id,
                               "seed": seed, "split": split} for row in rows)
             pairs.append({"baseline_job": baseline_id, "candidate_job": candidate_id, **summary})
+            def by_task(run):
+                values = {e["task_id"]: run["trials_by_episode"][e["episode"]] for e in run["episodes"]}
+                if len(values) != len(run["episodes"]):
+                    raise ValueError("Registered heldout report requires one episode per graph and seed")
+                return values
+            budget_rows.extend(paired_budget_rows(
+                by_task(runs[baseline_id]), by_task(runs[candidate_id]),
+                seed=seed, split=split, baseline_label=_treatment(job_index[baseline_id]),
+                candidate_label=_treatment(job_index[candidate_id]),
+                calls=runs[baseline_id]["metadata"]["original_vitis_calls_per_episode"]))
+    # Keep incomplete seed/task rectangles explicit, including primary pairs
+    # for which no job has yet completed. No available-case aggregation.
+    curves = []
+    grouped_budget = {}
+    for row in budget_rows:
+        key = (row["split"], row["baseline"], row["candidate"], row["budget"])
+        grouped_budget.setdefault(key, []).append(row)
+    for (split, baseline, candidate, budget), rows in sorted(grouped_budget.items()):
+        expected_tasks = [t.id for t in tasks if t.split == split]
+        final_budget = max(j["plan"]["original_vitis_calls_per_episode"]
+                           for j in saved["jobs"] if j["plan"]["split"] == split)
+        primary = split == "test" and (baseline, candidate) in PRIMARY_CONTRASTS and budget == final_budget
+        stats = summarize_budget(rows, expected_seeds=saved["options"]["seeds"],
+                                 expected_tasks=expected_tasks, request_intervals=primary)
+        curves.append({"split": split, "baseline": baseline, "candidate": candidate,
+                       "budget": budget, "primary_endpoint": primary,
+                       "status": "COMPLETE_MATCHED_COHORT" if stats is not None else "INCOMPLETE_MATCHED_COHORT",
+                       **(stats or {})})
+    primary_results = []
+    if saved.get("options", {}).get("profile") == "full":
+        for baseline, candidate in PRIMARY_CONTRASTS:
+            match = next((x for x in curves if x["primary_endpoint"] and
+                          (x["baseline"], x["candidate"]) == (baseline, candidate)), None)
+            primary_results.append(match if match is not None else {
+                "baseline": baseline, "candidate": candidate,
+                "split": "test", "status": "NO_COMPLETE_MATCHED_EVIDENCE"})
+    costs = _cost_rows(saved, runs)
     summary = {"schema": "fpgai-research/hardware-rl-experiment-report/v1",
                "source_revision_sha": saved["source_revision_sha"],
                "native_calls_by_reporter": 0,
                "planned_jobs": len(saved["jobs"]), "audited_jobs": len(runs),
                "complete_experiment": len(runs) == len(saved["jobs"]),
                "job_status": statuses, "paired_comparisons": pairs,
+               "registered_analysis": saved.get("registered_analysis"),
+               "primary_test_endpoints": primary_results,
+               "matched_budget_summary_rows": len(curves),
+               "training_costs_included_in_evaluation_call_budget": False,
+               "reported_vendor_duration_excludes_python_and_version_probe": True,
                "physical_fpga_measurements": False,
                "statistical_superiority_claimed": False}
     output.mkdir(parents=True, exist_ok=False)
     _csv(output / "trials.csv", trial_rows)
     _csv(output / "episodes.csv", episode_rows)
     _csv(output / "paired_heldout.csv", pair_rows)
+    _csv(output / "paired_budget_trials.csv", budget_rows)
+    _csv(output / "matched_budget_curves.csv", curves)
+    _csv(output / "native_costs_by_treatment.csv", costs)
     _write_json_new(output / "summary.json", summary)
     return summary
 

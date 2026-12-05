@@ -108,3 +108,7 @@ The source gate now exercises all selected methods and GNN ablations on real com
 ## Source package and continuation gate (HW-RL-19)
 
 The source acceptance command also needs g++ (host-float verification). It generates temporary original HLS packages for each unique fresh policy proposal and verifies the initial generated host model against the NumPy reference. Temporary source package checks and reference ranges never certify fixed-point CSim or timing. The resume integration test is explicitly CPU-fixture-only; native resume must still be verified by real smoke evidence.
+
+## Paper analysis endpoints (HW-RL-20)
+
+`fpgai-rl-hardware-report` now exports `paired_budget_trials.csv`, `matched_budget_curves.csv`, and `native_costs_by_treatment.csv` in addition to earlier outputs. The two preregistered primary test contrasts are PPO against random and untrained GNN, not the most favorable post-hoc pair. The final-budget feasibility-first win score retains infeasible cases; the conditional geometric ratio is not an all-case speedup. Crossed bootstrap intervals require at least five seeds and ten graphs and are exploratory, not simultaneous or confirmatory. Three-seed plans remain descriptive; explicitly add --seed 111 --seed 222 --seed 333 --seed 444 --seed 555 for a five-seed full plan if the budget permits. Training costs are reported separately from the identical heldout evaluation budget. No fabricated point values for missing or infeasible graphs.
