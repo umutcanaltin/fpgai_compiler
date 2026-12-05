@@ -247,3 +247,16 @@ def test_full_phase_reuses_only_independently_audited_completed_jobs(tmp_path, m
     assert audited==["train","val_a"]
     assert launched==[("val_b",2)]
     assert out["previously_completed_jobs"]==["val_a"]
+
+
+def test_readonly_campaign_audit_preserves_cpu_rng(monkeypatch):
+    torch=pytest.importorskip("torch")
+    from rl_environment.experiments import hardware_campaign as campaign
+    before=torch.get_rng_state().clone()
+    def fake(**kwargs):
+        torch.rand(12)
+        raise ValueError("fixture")
+    monkeypatch.setattr(campaign,"_audit_campaign_impl",fake)
+    with pytest.raises(ValueError,match="fixture"):
+        campaign.audit_campaign(root="unused",tasks=())
+    assert torch.equal(before,torch.get_rng_state())

@@ -329,9 +329,10 @@ def verify_smoke_acceptance(saved):
             "vendor_calls_by_acceptance": 0, "learning_superiority_claimed": False}
 
 
-def _full_acceptance(saved, tasks):
+def _compatible_smoke_plan(saved, tasks):
+    """Read-only prospective validation, without requiring native smoke results."""
     if saved["options"]["profile"] != "full":
-        return None
+        raise ValueError("Smoke compatibility requires full profile")
     smoke_path = saved["options"].get("smoke_plan_file")
     if not smoke_path:
         raise ValueError("Full native launch requires a pinned --smoke-plan")
@@ -355,7 +356,13 @@ def _full_acceptance(saved, tasks):
     heldout = {onnx_structure_sha256(t.onnx) for t in tasks if t.split != "train"}
     if exposed & heldout:
         raise ValueError("Smoke-exposed graph overlaps the full heldout cohort")
-    return verify_smoke_acceptance(smoke)
+    return smoke
+
+
+def _full_acceptance(saved, tasks):
+    if saved["options"]["profile"] != "full":
+        return None
+    return verify_smoke_acceptance(_compatible_smoke_plan(saved, tasks))
 
 
 def _check_full_launch(acceptance, *, vitis, root, calls):
@@ -390,6 +397,8 @@ def execute_job(saved, ident, authorized_calls, *, resume=False, stop_after_epis
     plan = job["plan"]
     if type(authorized_calls) is not int or authorized_calls < 0:
         raise ValueError("Exact preregistered job-call authorization required")
+    if stop_after_episodes is not None and (type(stop_after_episodes) is not int or stop_after_episodes < 1):
+        raise ValueError("Positive completed-episode segment size required")
     if not resume:
         segment = min(plan["episodes"], stop_after_episodes or plan["episodes"])
         if authorized_calls != segment * plan["original_vitis_calls_per_episode"]:
@@ -402,6 +411,10 @@ def execute_job(saved, ident, authorized_calls, *, resume=False, stop_after_epis
         predecessor = by_id[dependency]
         audit_job(predecessor, tasks)
     acceptance = _full_acceptance(saved, tasks)
+    if acceptance is not None:
+        for dependency in job["requires"]:
+            if _case_tool_identity(_read_jsonl(Path(by_id[dependency]["root"]) / "trials.jsonl")) != acceptance["tool_identity"]:
+                raise ValueError("Prerequisite Vitis identity differs from accepted smoke")
     storage = (_check_full_launch(acceptance, vitis=saved["options"]["vitis"],
                                   root=job["root"], calls=authorized_calls)
                if acceptance is not None else None)
@@ -640,6 +653,8 @@ def main(argv=None):
                 calls_per_episode=saved["jobs"][0]["plan"]["original_vitis_calls_per_episode"],
                 policy_plans=[job["plan"] for job in saved["jobs"]],
             )
+            if args.profile == "full" and args.smoke_plan:
+                _compatible_smoke_plan(saved, tasks)
             _write_json_new(path, saved)
             result = {"plan_file": str(path), "preflight": preflight,
                       "native_calls_by_split": saved["native_calls_by_split"],

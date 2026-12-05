@@ -1,0 +1,146 @@
+"""Prepare the complete FPGAI-RL paper protocol; strictly zero vendor calls.
+
+Create immutable plans and source-only receipts for fixed and learned clocks
+on one matched topology-diverse cohort. The separate smoke cohort is selected
+without hardware measurements. Never begin native work from this command.
+"""
+from __future__ import annotations
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import shutil
+import sys
+
+from .hardware_campaign import read_tasks, source_preflight, _source_revision, _runtime_identity, _write_json_new
+from .hardware_experiment import build_plan, _compatible_smoke_plan
+from .hardware_regimes import onnx_structure_sha256
+
+DEFAULT_SEEDS = (111, 222, 333, 444, 555)
+SCHEMA = "fpgai-research/rl-paper-setup/v1"
+
+
+def _hash(path):
+    return sha256(Path(path).read_bytes()).hexdigest()
+
+
+def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
+          catalog_seed=111, vitis="vitis_hls", timeout=7200,
+          mlp_directory=None, cnn_directory=None, samples_per_task=8):
+    from examples.make_hw_rl_benchmark_catalog import make_catalog
+    from examples.make_hw_rl_scenario_demo import make_demo_catalog
+    from examples.append_hw_rl_trained_mnist import append_mnist
+    if not clock_regimes or len(set(clock_regimes)) != len(clock_regimes) or not set(clock_regimes) <= {"fixed","search"}:
+        raise ValueError("Choose distinct fixed/search clock regimes")
+    if len(seeds) < 3 or len(set(seeds)) != len(seeds):
+        raise ValueError("At least three independent registered seeds required")
+    if bool(mlp_directory) != bool(cnn_directory):
+        raise ValueError("Provide both original private MNIST directories or neither")
+    root = Path(root).expanduser().absolute()
+    if root.exists() or root.is_symlink():
+        raise FileExistsError("Paper setup root is create-only")
+    # Verify the original repository/runtime before allocating private data.
+    revision = _source_revision()
+    runtime = _runtime_identity()
+    if shutil.which("g++") is None:
+        raise RuntimeError("g++ required for original host-float source preflight")
+    root.mkdir(parents=True, exist_ok=False)
+    base_path = make_catalog(root / "catalog", seed=catalog_seed, topology_diverse=True,
+                             clock_ns=32., samples_per_task=samples_per_task)
+    full_path = (append_mnist(base_path, mlp_directory, cnn_directory, root/"application_catalog",
+                              samples_per_task=samples_per_task)
+                 if mlp_directory else base_path)
+    full_tasks = read_tasks(full_path)
+    # Choose only a structurally disjoint smoke catalog, before any results.
+    # Default demo is preferred; if it overlaps, abort and retain the evidence
+    # rather than changing the preregistered full cohort after observation.
+    smoke_path = make_demo_catalog(root / "smoke_catalog", seed=catalog_seed, clock_ns=32.)
+    smoke_tasks = read_tasks(smoke_path)
+    full_heldout = {onnx_structure_sha256(t.onnx) for t in full_tasks if t.split != "train"}
+    smoke_exposed = {onnx_structure_sha256(t.onnx) for t in smoke_tasks if t.split != "test"}
+    if full_heldout & smoke_exposed:
+        raise ValueError("Smoke-exposed graph overlaps heldout full cohort; choose a different catalog seed before native work")
+    common = dict(source_sha=revision, reward_mode="dense_latency", reward_reference_ns=10000.,
+                  ablations=True, extended_controls=True, bottleneck_control=True,
+                  contract_ablation=True, vitis=vitis, timeout=timeout)
+    registrations = []
+    for regime in clock_regimes:
+        study = root / regime
+        study.mkdir()
+        smoke_file = study / "smoke_plan.json"
+        full_file = study / "full_plan.json"
+        smoke = build_plan(smoke_tasks, tasks_path=smoke_path, root=study/"smoke_native",
+                           profile="smoke", seeds=[seeds[0]], clock_regime=regime, **common)
+        smoke_check = source_preflight(smoke_tasks, clock_regime=regime,
+                            reward_mode=common["reward_mode"], reward_reference_ns=common["reward_reference_ns"],
+                            calls_per_episode=smoke["jobs"][0]["plan"]["original_vitis_calls_per_episode"],
+                            policy_plans=[j["plan"] for j in smoke["jobs"]])
+        _write_json_new(smoke_file, smoke)
+        _write_json_new(study/"smoke_source_preflight.json", smoke_check)
+        full = build_plan(full_tasks, tasks_path=full_path, root=study/"full_native",
+                          profile="full", seeds=list(seeds), clock_regime=regime,
+                          smoke_plan_file=smoke_file, learning_curve=True, **common)
+        _compatible_smoke_plan(full, full_tasks)
+        full_check = source_preflight(full_tasks, clock_regime=regime,
+                            reward_mode=common["reward_mode"], reward_reference_ns=common["reward_reference_ns"],
+                            calls_per_episode=full["jobs"][0]["plan"]["original_vitis_calls_per_episode"],
+                            policy_plans=[j["plan"] for j in full["jobs"]])
+        _write_json_new(full_file, full)
+        _write_json_new(study/"full_source_preflight.json", full_check)
+        for plan, check in ((smoke, smoke_check),(full, full_check)):
+            if check["native_vitis_calls"] != 0 or Path(plan["root"]).exists():
+                raise RuntimeError("Unexpected native allocation during preparation")
+        registrations.append({
+            "clock_regime": regime, "smoke_plan": str(smoke_file), "full_plan": str(full_file),
+            "smoke_plan_sha256": _hash(smoke_file), "full_plan_sha256": _hash(full_file),
+            "smoke_preflight_sha256": _hash(study/"smoke_source_preflight.json"),
+            "full_preflight_sha256": _hash(study/"full_source_preflight.json"),
+            "smoke_calls": smoke["total_native_call_budget"], "full_calls": full["total_native_call_budget"],
+            "full_native_calls_by_split": full["native_calls_by_split"],
+            "full_job_count": len(full["jobs"]), "full_graphs_by_split": full["distinct_graphs_by_split"],
+            "native_launches_authorized": False,
+        })
+    if _source_revision() != revision or _runtime_identity() != runtime:
+        raise RuntimeError("Source/runtime changed during paper setup")
+    result = {"schema":SCHEMA, "status":"SOURCE_SETUP_COMPLETE_NATIVE_NOT_QUALIFIED",
+              "source_revision_sha":revision, "runtime_identity":runtime,
+              "seeds":list(seeds), "catalog_seed":catalog_seed, "registrations":registrations,
+              "full_catalog":str(full_path), "smoke_catalog":str(smoke_path),
+              "full_catalog_sha256":_hash(full_path), "smoke_catalog_sha256":_hash(smoke_path),
+              "trained_application_models_included":bool(mlp_directory),
+              "total_planned_native_calls":sum(s["smoke_calls"]+s["full_calls"] for s in registrations),
+              "native_calls_by_setup":0, "native_training_started":False,
+              "fixed_search_separate_studies":True,
+              "physical_implementation_qualified":False}
+    _write_json_new(root/"setup.json", result)
+    return result
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--root", required=True)
+    p.add_argument("--seed", action="append", type=int)
+    p.add_argument("--clock-regime", action="append", choices=("fixed","search"))
+    p.add_argument("--catalog-seed",type=int,default=111)
+    p.add_argument("--vitis",default="vitis_hls")
+    p.add_argument("--timeout",type=int,default=7200)
+    p.add_argument("--mlp-directory")
+    p.add_argument("--cnn-directory")
+    p.add_argument("--samples-per-task",type=int,default=8)
+    a=p.parse_args(argv)
+    try:
+        result=setup(a.root, seeds=a.seed or DEFAULT_SEEDS,
+                     clock_regimes=a.clock_regime or ("fixed","search"),
+                     catalog_seed=a.catalog_seed,vitis=a.vitis,timeout=a.timeout,
+                     mlp_directory=a.mlp_directory,cnn_directory=a.cnn_directory,
+                     samples_per_task=a.samples_per_task)
+        print(json.dumps(result,indent=2,sort_keys=True,allow_nan=False))
+        return 0
+    except (ValueError,TypeError,KeyError,OSError,RuntimeError) as exc:
+        print(f"Paper setup stopped: {type(exc).__name__}: {exc}",file=sys.stderr)
+        return 2
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

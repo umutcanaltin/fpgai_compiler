@@ -151,3 +151,11 @@ After the exact same-source smoke has been audited and a fresh full plan has pas
     fpgai-rl-hardware-experiment --plan-file build/full_plan.json --run-phase train --authorize-calls <EXACT_FRESH_TRAIN_CALLS>
 
 Only after complete independent audit of training, use --run-phase validation, then after all development audits --run-phase test. Every launch is foreground, no implicit retries, and an interrupted job must be audited/resumed individually. Completed phases never silently rerun. The reported fresh-call budget excludes incomplete roots; it does not authorize them. No native calls by status or planning.
+
+## Complete prospective study setup (HW-RL-28)
+
+Run from the repository root after installing the editable research dependencies. The following create-only setup does not invoke Vitis or train any algorithm:
+
+    python -m rl_environment.experiments.hardware_paper_setup --root build/paper_v28
+
+By default this preregisters five seeds, both fixed and learned clock studies, all controls and representation ablations, intermediate PPO checkpoints, topology-diverse 100/20/20 base graphs and separate six-graph smoke. Add both --mlp-directory and --cnn-directory to include the original private application models as secondary heldout cases. No silent substitution. Source-preflight JSON receipts, source/runtime identity, exact per-phase budgets and hashes are persisted in setup.json. Both studies remain separate; no claim of statistically independent cohorts across clock regimes. If any gate fails, retain the incomplete root and fix the source before preparing a fresh root. The full plans already pin their smoke plans; actual audited smoke is still mandatory. No source receipt implies native feasibility.

@@ -10,8 +10,8 @@ controls share the same compiler legal masks, clock bounds, HLS gates and
 task schedule. No surrogate latency, cached native reward or fake hardware.
 
 A completed campaign is NOT scientific evidence until independently audited.
-Private checkpoints are evaluation-only NPZ; optimizer state is intentionally
-not advertised as resumable after a crash.
+Private checkpoints are evaluation-only NPZ; a separate optimizer/RNG snapshot
+supports explicit continuation only at independently audited completed episode boundaries.
 """
 from __future__ import annotations
 
@@ -1025,6 +1025,17 @@ def _read_jsonl(path: Path):
 
 
 def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
+    """Read-only replay must not perturb the caller\'s CPU policy RNG."""
+    from ..agents.hardware_agent import torch
+    rng = torch.get_rng_state() if torch is not None else None
+    try:
+        return _audit_campaign_impl(root=root, tasks=tasks, allow_incomplete=allow_incomplete)
+    finally:
+        if rng is not None:
+            torch.set_rng_state(rng)
+
+
+def _audit_campaign_impl(*, root: str | Path, tasks, allow_incomplete: bool = False):
     """Independent source+native replay of every recorded case, ZERO Vitis calls.
 
     This does not replay policy optimizer dynamics (eval-only checkpoints).
