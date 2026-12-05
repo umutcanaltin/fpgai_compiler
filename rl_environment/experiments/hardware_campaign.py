@@ -31,7 +31,7 @@ from fpgai_research.frontend.onnx import load_onnx
 from fpgai_research.architecture.resolver import TargetLimits
 
 from ..agents.hardware_algorithms import (
-    METHODS, BASELINE_METHODS, AdaptiveHardwareSearch, HardwareEpisodicTrainer, RandomHardwarePolicy,
+    METHODS, BASELINE_METHODS, NO_CHECKPOINT_METHODS, AdaptiveHardwareSearch, HardwareEpisodicTrainer, RandomHardwarePolicy,
     create_hardware_method,
 )
 from ..infrastructure.hardware_checkpoint import save_training_state
@@ -183,9 +183,11 @@ def campaign_plan(*, tasks, split, method, episodes, calls_per_episode,
             type(total_authorized_calls) is not int
             or total_authorized_calls != total):
         raise ValueError("Authorized original Vitis budget must match planned calls exactly")
-    if method in BASELINE_METHODS and checkpoint is not None:
-        raise ValueError("Classical baseline cannot load a trained checkpoint")
-    if evaluation and method not in BASELINE_METHODS and checkpoint is None:
+    if method in NO_CHECKPOINT_METHODS and checkpoint is not None:
+        raise ValueError("Classical or untrained control cannot load a trained checkpoint")
+    if method == "untrained_gnn" and not evaluation:
+        raise ValueError("Untrained GNN control requires frozen --evaluation")
+    if evaluation and method not in NO_CHECKPOINT_METHODS and checkpoint is None:
         raise ValueError("Frozen neural-policy evaluation requires an original private checkpoint")
     if not evaluation and checkpoint is not None:
         raise ValueError("Training from scratch cannot load a prior checkpoint")
@@ -209,6 +211,7 @@ def campaign_plan(*, tasks, split, method, episodes, calls_per_episode,
         "schema": CAMPAIGN_SCHEMA,
         "method": method,
         "baseline_adapts_within_episode": method in ("local_adaptive", "bayes_linear"),
+        "untrained_gnn_control": method == "untrained_gnn",
         "split": split,
         "evaluation": bool(evaluation),
         "seed": seed,
@@ -292,8 +295,14 @@ def _validate_frozen_checkpoint(manifest, *, plan, schedule, source_rev):
 
 
 def _load_task(task: HardwareTask):
+    if (_file_hash(task.onnx) != task.onnx_sha256
+            or _file_hash(task.samples) != task.samples_sha256):
+        raise ValueError("Original ONNX or samples changed after task manifest validation")
     model = load_onnx(str(task.onnx))
     samples = np.load(_regular_file(task.samples), allow_pickle=False)
+    if (_file_hash(task.onnx) != task.onnx_sha256
+            or _file_hash(task.samples) != task.samples_sha256):
+        raise ValueError("Original task inputs changed while loading")
     return model, samples
 
 
@@ -318,6 +327,59 @@ def _environment(task: HardwareTask, *, root: Path,
         vitis_executable=vitis,
         timeout_seconds=timeout,
     )
+
+
+def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
+                     calls_per_episode):
+    """Check actual source compiler, Gym spaces and at least one novel action.
+
+    Temporary paths are never used for vendor execution or original cases.
+    A successful preflight establishes source viability, not HLS feasibility.
+    """
+    from tempfile import TemporaryDirectory
+    from ..runtime_contract import verify_local_compiler_package
+    from ..infrastructure import hardware_native
+    from fpgai_research.toolchains.vitis_hls import package
+    binding = verify_local_compiler_package()
+    if hardware_native.write_vitis_package is not package.write_vitis_package:
+        raise RuntimeError("Hardware native writer is not bound to current compiler source")
+    checks = []
+    with TemporaryDirectory(prefix="fpgai-rl-source-preflight-") as directory:
+        root = Path(directory)
+        for task in tasks:
+            env = _environment(
+                task, root=root / task.id, calls_per_episode=calls_per_episode,
+                native=False, vitis="DO_NOT_INVOKE_VITIS", timeout=1,
+                clock_regime=clock_regime, reward_mode=reward_mode,
+                reward_reference_ns=reward_reference_ns,
+            )
+            try:
+                obs, info = env.reset(seed=0)
+                if not env.observation_space.contains(obs):
+                    raise ValueError(f"{task.id}: observation violates declared Gym space")
+                allowed = [int(i) for i in np.flatnonzero(obs["action_mask"])]
+                if not allowed:
+                    raise ValueError(f"{task.id}: no source-legal actions")
+                # Prefer actual architecture edits; clock-only is a fallback.
+                index = next((i for i in allowed if i != 0), allowed[0])
+                period = task.initial_clock_ns
+                if index == 0:
+                    period = 32. if period != 32. else 2.
+                state = env.preview_action((index, period))
+                checks.append({
+                    "task_id": task.id, "source_actions": len(allowed),
+                    "initial_state_sha256": info["state_sha256"],
+                    "preview_state_sha256": state.state_sha256,
+                    "onnx_sha256": task.onnx_sha256,
+                    "samples_sha256": task.samples_sha256,
+                    "native_vitis_calls": 0,
+                })
+                if env.calls != 0 or (root / task.id).exists():
+                    raise RuntimeError("Source preflight unexpectedly allocated a native case")
+            finally:
+                env.close()
+    return {"status": "SOURCE_PREFLIGHT_PASSED_NOT_NATIVE_QUALIFIED",
+            "compiler_binding": binding, "tasks": checks, "native_vitis_calls": 0}
 
 
 def _trial_record(episode: int, step: int, task: HardwareTask, *,

@@ -16,7 +16,7 @@ from pathlib import Path
 import sys
 
 from ..infrastructure.hardware_native import _regular_file
-from ..agents.hardware_algorithms import BASELINE_METHODS, METHODS
+from ..agents.hardware_algorithms import NO_CHECKPOINT_METHODS, METHODS
 from .hardware_campaign import (
     TASK_SCHEMA, SPLITS, campaign_plan, read_tasks,
 )
@@ -132,7 +132,7 @@ def plan_scenario_suite(tasks, *, holdout="structure", seed=101,
                         available, network_regime=network, clock_regime=clock,
                     )
                     is_heldout = split != "train"
-                    needs_checkpoint = is_heldout and method not in BASELINE_METHODS
+                    needs_checkpoint = is_heldout and method not in NO_CHECKPOINT_METHODS
                     placeholder_checkpoint = (
                         "__REQUIRES_PINNED_ORIGINAL_TRAINING_CHECKPOINT__"
                         if needs_checkpoint else None

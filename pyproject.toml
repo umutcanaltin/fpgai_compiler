@@ -46,6 +46,7 @@ fpgai-rl-hardware-agent = "rl_environment.hardware_agent:main"
 fpgai-rl-hardware-campaign = "rl_environment.hardware_campaign:main"
 fpgai-rl-hardware-compare = "rl_environment.hardware_compare:main"
 fpgai-rl-hardware-suite = "rl_environment.experiments.hardware_suite:main"
+fpgai-rl-hardware-experiment = "rl_environment.experiments.hardware_experiment:main"
 fpgai-diagnose = "fpgai_research.toolchains.diagnose:main"
 
 # fpgai_research is in the src/ layout; the historical RL package is

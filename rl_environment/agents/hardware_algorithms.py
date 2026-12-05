@@ -21,7 +21,8 @@ from .hardware_agent import (
 )
 
 BASELINE_METHODS = ("random", "local_adaptive", "bayes_linear")
-METHODS = ("actor_critic", "reinforce", "ppo", *BASELINE_METHODS)
+NO_CHECKPOINT_METHODS = (*BASELINE_METHODS, "untrained_gnn")
+METHODS = ("actor_critic", "reinforce", "ppo", *NO_CHECKPOINT_METHODS)
 
 
 @dataclass(frozen=True)
@@ -402,7 +403,7 @@ def create_hardware_method(method: str, *, seed: int = 101,
         seed=seed, hidden=hidden,
         message_passing=message_passing, use_trial_history=use_trial_history,
     )
-    if method == "actor_critic":
+    if method in ("actor_critic", "untrained_gnn"):
         return HardwareGraphTrainer(**common)
     return HardwareEpisodicTrainer(
         algorithm=method, ppo_epochs=ppo_epochs, ppo_clip=ppo_clip,
