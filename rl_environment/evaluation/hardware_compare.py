@@ -20,6 +20,7 @@ import sys
 
 import numpy as np
 
+from ..agents.hardware_algorithms import BASELINE_METHODS
 from ..experiments.hardware_campaign import (
     CAMPAIGN_SCHEMA, audit_campaign, read_tasks, _read_jsonl,
 )
@@ -61,9 +62,9 @@ def _read_audited_run(root: str | Path, tasks) -> dict:
 
 def _label(meta: dict) -> str:
     name = meta["method"]
-    if name != "random" and not meta["message_passing"]:
+    if name not in BASELINE_METHODS and not meta["message_passing"]:
         name += "_no_message_passing"
-    if name != "random" and not meta["trial_history"]:
+    if name not in BASELINE_METHODS and not meta["trial_history"]:
         name += "_no_trial_history"
     if meta.get("clock_regime") in ("fixed", "task_fixed", "search"):
         name += "_" + meta["clock_regime"] + "_clock"

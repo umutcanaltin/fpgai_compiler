@@ -31,7 +31,7 @@ from fpgai_research.frontend.onnx import load_onnx
 from fpgai_research.architecture.resolver import TargetLimits
 
 from ..agents.hardware_algorithms import (
-    METHODS, HardwareEpisodicTrainer, RandomHardwarePolicy,
+    METHODS, BASELINE_METHODS, AdaptiveHardwareSearch, HardwareEpisodicTrainer, RandomHardwarePolicy,
     create_hardware_method,
 )
 from ..infrastructure.hardware_checkpoint import save_training_state
@@ -183,9 +183,9 @@ def campaign_plan(*, tasks, split, method, episodes, calls_per_episode,
             type(total_authorized_calls) is not int
             or total_authorized_calls != total):
         raise ValueError("Authorized original Vitis budget must match planned calls exactly")
-    if method == "random" and checkpoint is not None:
-        raise ValueError("Random baseline cannot load a trained checkpoint")
-    if evaluation and method != "random" and checkpoint is None:
+    if method in BASELINE_METHODS and checkpoint is not None:
+        raise ValueError("Classical baseline cannot load a trained checkpoint")
+    if evaluation and method not in BASELINE_METHODS and checkpoint is None:
         raise ValueError("Frozen neural-policy evaluation requires an original private checkpoint")
     if not evaluation and checkpoint is not None:
         raise ValueError("Training from scratch cannot load a prior checkpoint")
@@ -208,6 +208,7 @@ def campaign_plan(*, tasks, split, method, episodes, calls_per_episode,
         **reward,
         "schema": CAMPAIGN_SCHEMA,
         "method": method,
+        "baseline_adapts_within_episode": method in ("local_adaptive", "bayes_linear"),
         "split": split,
         "evaluation": bool(evaluation),
         "seed": seed,
@@ -503,11 +504,13 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
             ),
         )
         observation, info = environment.reset(seed=plan["seed"] + i)
+        if isinstance(agent, AdaptiveHardwareSearch):
+            agent.reset_episode()
         rewards = []
         best = None
         gradient_receipt = None
         for step in range(plan["original_vitis_calls_per_episode"]):
-            train = not plan["evaluation"] and plan["method"] != "random"
+            train = not plan["evaluation"] and plan["method"] not in BASELINE_METHODS
             (action, tape, source_action, admitted, rejected_proposals) = (
                 _choose_admitted_action(
                     agent, environment, observation, train=train,
@@ -535,6 +538,8 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
                     )
             else:
                 gradient_receipt = None
+                if isinstance(agent, AdaptiveHardwareSearch):
+                    agent.observe_native(action, reward, info=info, env=environment)
             _append_jsonl(journal, _trial_record(
                 i, step, task, source_action=source_action, action=action,
                 reward=reward, info=info, gradient=gradient_receipt,
@@ -729,7 +734,11 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
             limits=TargetLimits(max_parallel_units=task.max_parallel_units),
         )
         best = None
+        visited = set()
+        if len(group) > metadata["original_vitis_calls_per_episode"]:
+            raise ValueError("Episode exceeds original per-task native call budget")
         for j, trial in enumerate(group):
+            before_sha = state.state_sha256
             if (trial["step"] != j
                     or trial["episode"] != episode_index
                     or trial.get("method") != metadata["method"]
@@ -774,6 +783,9 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
                 state = decision.next
             if trial["native_state_sha256"] != state.state_sha256:
                 raise ValueError("Archived source state digest mismatch")
+            if state.state_sha256 == before_sha or state.state_sha256 in visited:
+                raise ValueError("Archived trial repeats a complete state or is a no-op")
+            visited.add(state.state_sha256)
             case = (directory / "episodes" / f"episode_{episode_index:06d}"
                     / "episode_000000" / f"case_{j:04d}")
             receipt = json.loads(_regular_file(

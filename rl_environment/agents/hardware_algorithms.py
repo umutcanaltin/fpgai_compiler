@@ -20,7 +20,8 @@ from .hardware_agent import (
     _require_torch, torch, Categorical, Beta,
 )
 
-METHODS = ("actor_critic", "reinforce", "ppo", "random")
+BASELINE_METHODS = ("random", "local_adaptive", "bayes_linear")
+METHODS = ("actor_critic", "reinforce", "ppo", *BASELINE_METHODS)
 
 
 @dataclass(frozen=True)
@@ -262,16 +263,140 @@ class RandomHardwarePolicy:
         return chosen, clock
 
 
+class AdaptiveHardwareSearch(RandomHardwarePolicy):
+    """Within-task classical control; never transfers learned weights across tasks.
+
+    Both policies use the same dynamic source menu and native-call budget.
+    They model a bounded utility from audited observations for acquisition
+    ONLY. The Gym reward and qualification contract are never changed.
+    """
+    def __init__(self, *, method: str, seed: int = 101):
+        super().__init__(seed=seed)
+        if method not in ("local_adaptive", "bayes_linear"):
+            raise ValueError("Unknown adaptive search method")
+        self.method = method
+        self.reset_episode()
+
+    def reset_episode(self):
+        self.observations = 0
+        self._pending = None
+        self._best = None
+        self._preferred_field = None
+        self._preferred_clock = None
+        self._covariance = None
+        self._mean = None
+
+    @staticmethod
+    def _utility(qualified, latency):
+        if not qualified:
+            if latency is not None:
+                raise ValueError("Unqualified design cannot have qualified latency")
+            return 0.
+        if type(latency) not in (int, float) or not isfinite(latency) or latency <= 0:
+            raise ValueError("Qualified native latency must be positive and finite")
+        return 1. + 10000. / (10000. + latency)
+
+    @staticmethod
+    def _features(observation, index, clock):
+        action = np.asarray(observation["action_features"][index], dtype=np.float64)
+        target = int(observation["action_target_node"][index])
+        nodes = np.asarray(observation["nodes"], dtype=np.float64)
+        node = nodes[target] if target >= 0 else np.zeros(nodes.shape[1])
+        global_features = np.asarray(observation["global"], dtype=np.float64)
+        # Bounded source features: semantic edit + target mapping + current
+        # context + canonical clock and edit/clock interactions. No HLS proxy.
+        c = float(clock) / 32.
+        x = np.concatenate(([1., c, c*c], action, node, global_features,
+                            action[5:13] * c))
+        if not np.all(np.isfinite(x)):
+            raise ValueError("Nonfinite source search features")
+        return np.clip(x, -10., 10.)
+
+    def choose(self, observation):
+        allowed = np.flatnonzero(observation["action_mask"])
+        if not len(allowed):
+            raise ValueError("No source-legal architecture proposals")
+        low, high = map(float, observation["clock_bounds_ns"])
+        features = observation["action_features"]
+        if self.method == "local_adaptive":
+            # 25% uniform exploration; otherwise favor the best observed edit
+            # class, not its unstable action index, and perturb its clock.
+            if self._best is None or self.rng.random() < .25:
+                chosen, clock = super().choose(observation)
+            else:
+                preferred = [int(i) for i in allowed if
+                             tuple(features[i][0:4]) + tuple(features[i][5:13])
+                             == self._preferred_field]
+                chosen = int(self.rng.choice(preferred or allowed))
+                clock = normalize_clock_period_ns(
+                    float(np.clip(self.rng.normal(self._preferred_clock,
+                                                 (high-low)/8), low, high)),
+                    decimals=2)
+        elif self.observations < 2:
+            chosen, clock = super().choose(observation)
+        else:
+            # Bayesian linear regression with unit prior/noise variance.
+            # Thompson sampling draws a single posterior weight vector,
+            # then maximizes predicted utility over a bounded legal pool.
+            # Each clock is continuously sampled before 0.01 ns normalization.
+            weights = self.rng.multivariate_normal(
+                self._mean, self._covariance, check_valid="raise")
+            pool = []
+            clocks_per_edit = 1 if high == low else 4
+            for index in allowed:
+                for _ in range(clocks_per_edit):
+                    clock = normalize_clock_period_ns(
+                        float(self.rng.uniform(low, high)), decimals=2)
+                    pool.append((int(index), clock))
+            matrix = np.stack([self._features(observation, i, c) for i, c in pool])
+            chosen, clock = pool[int(np.argmax(matrix @ weights))]
+        x = self._features(observation, chosen, clock)
+        field = tuple(features[chosen][0:4]) + tuple(features[chosen][5:13])
+        self._pending = ((chosen, clock), x, field)
+        return chosen, clock
+
+    def observe_native(self, action, reward, *, info, env):
+        """Learn only after independent replay of the matching original case."""
+        from types import SimpleNamespace
+        if self._pending is None or tuple(action) != self._pending[0]:
+            raise ValueError("Adaptive search must observe its exact accepted proposal")
+        if not env.history or env.history[-1]["clock_ns"] != action[1]:
+            raise ValueError("Adaptive search original clock mismatch")
+        qualified = verify_original_hardware_step(
+            SimpleNamespace(source_action_index=action[0]), reward, info=info, env=env)
+        latency = info["original_vitis_audit"]["hls_estimated_latency_ns"]
+        utility = self._utility(qualified, latency)
+        _, x, field = self._pending
+        if self.method == "bayes_linear":
+            if self._mean is None:
+                self._mean = np.zeros(len(x), dtype=np.float64)
+                self._covariance = np.eye(len(x), dtype=np.float64)
+            # Exact rank-one Gaussian posterior update with unit noise.
+            v = self._covariance @ x
+            gain = v / (1. + x @ v)
+            self._mean += gain * (utility - x @ self._mean)
+            self._covariance -= np.outer(gain, v)
+            self._covariance = (self._covariance + self._covariance.T) / 2.
+        if qualified and (self._best is None or latency < self._best):
+            self._best = latency
+            self._preferred_field = field
+            self._preferred_clock = action[1]
+        self.observations += 1
+        self._pending = None
+
+
 def create_hardware_method(method: str, *, seed: int = 101,
                            hidden: int = 64, ppo_epochs: int = 3,
                            ppo_clip: float = .2,
                            message_passing: bool = True,
                            use_trial_history: bool = True):
-    """Explicit four-method registry with no plugin loading or fake policies."""
+    """Explicit native-policy registry with no plugin loading or fake policies."""
     if method not in METHODS:
         raise ValueError(f"Unsupported hardware RL method: {method!r}")
     if method == "random":
         return RandomHardwarePolicy(seed=seed)
+    if method in BASELINE_METHODS:
+        return AdaptiveHardwareSearch(method=method, seed=seed)
     _require_torch()
     common = dict(
         seed=seed, hidden=hidden,

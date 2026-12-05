@@ -16,6 +16,7 @@ from pathlib import Path
 import sys
 
 from ..infrastructure.hardware_native import _regular_file
+from ..agents.hardware_algorithms import BASELINE_METHODS, METHODS
 from .hardware_campaign import (
     TASK_SCHEMA, SPLITS, campaign_plan, read_tasks,
 )
@@ -131,7 +132,7 @@ def plan_scenario_suite(tasks, *, holdout="structure", seed=101,
                         available, network_regime=network, clock_regime=clock,
                     )
                     is_heldout = split != "train"
-                    needs_checkpoint = is_heldout and method != "random"
+                    needs_checkpoint = is_heldout and method not in BASELINE_METHODS
                     placeholder_checkpoint = (
                         "__REQUIRES_PINNED_ORIGINAL_TRAINING_CHECKPOINT__"
                         if needs_checkpoint else None
@@ -249,8 +250,7 @@ def main(argv=None) -> int:
                         default="structure")
     parser.add_argument("--seed", type=int, default=101)
     parser.add_argument("--calls-per-episode", type=int, default=2)
-    parser.add_argument("--method", choices=("ppo", "reinforce",
-                        "actor_critic", "random"), default="ppo")
+    parser.add_argument("--method", choices=METHODS, default="ppo")
     parser.add_argument("--reward-mode",
                         choices=("best_improvement", "dense_latency"),
                         default="best_improvement")
