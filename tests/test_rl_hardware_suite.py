@@ -137,3 +137,13 @@ def test_invalid_reward_contract_rejects_before_any_suite_allocation(tmp_path):
     with pytest.raises(ValueError, match="positive and finite"):
         plan_scenario_suite(tasks, reward_reference_ns=float("nan"))
     assert not (tmp_path / "output_suite").exists()
+
+
+def test_derived_task_manifest_does_not_emit_derived_asset_provenance_fields(tmp_path):
+    from rl_environment.experiments.hardware_suite import _manifest_row
+    task=read_tasks(_catalog(tmp_path))[0]
+    row=_manifest_row(task.metadata())
+    assert "trained_mnist_directory" not in row
+    assert "trained_mnist_kind" not in row
+    assert "trained_mnist_asset_sha256" not in row
+    assert "onnx_sha256" not in row

@@ -1,0 +1,263 @@
+"""Separate prospective reference and routed OOC follow-up.
+
+All original study jobs and tool identities must audit before selection.
+Never mutate original cases. No native execution without explicit one-case
+authorization. Unavailable selections are retained without replacement.
+"""
+from __future__ import annotations
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import shutil
+import sys
+from tempfile import TemporaryDirectory
+from math import isfinite
+
+from .hardware_experiment import _rebuild, _full_acceptance, audit_job, _case_tool_identity, _check_full_launch
+from .hardware_campaign import _environment, _regular_file, _read_jsonl, _write_json_new
+from ..evaluation.hardware_followup_selection import select_trial
+from ..infrastructure.hardware_native import execute_native_case, audit_native_case, planned_case
+from ..environments.hardware_gym import _validated_native_result
+from fpgai_research.toolchains.vivado.project import make_vivado_tcl
+from fpgai_research.toolchains.vivado.rtl_inputs import inventory_vitis_rtl, compare_staged_roms
+from fpgai_research.toolchains.vivado.runner import run_vivado
+from fpgai_research.toolchains.vivado.report import parse_vivado_reports
+from fpgai_research.experiments.results import _attested, _native_tool_identity
+
+SCHEMA="fpgai-research/rl-followup/v1"
+RTL=Path("fpgai_hls_project/solution1/syn/verilog")
+SOURCE_FILES=("model.cpp","tb.cpp","manifest.json")
+
+
+def _sha(path):
+    return sha256(_regular_file(Path(path)).read_bytes()).hexdigest()
+
+
+def _audited_full(saved):
+    tasks=_rebuild(saved)
+    if saved["options"]["profile"]!="full":
+        raise ValueError("Follow-up requires full profile")
+    acceptance=_full_acceptance(saved,tasks)
+    by_id={}
+    for job in saved["jobs"]:
+        verdict=audit_job(job,tasks)
+        if verdict["status"]!="AUDITED_COMPLETE":
+            raise ValueError("Full cohort must independently complete before follow-up")
+        trials=_read_jsonl(Path(job["root"])/"trials.jsonl")
+        if _case_tool_identity(trials)!=acceptance["tool_identity"]:
+            raise ValueError("Original job Vitis identity differs from smoke")
+        by_id[job["id"]]=trials
+    return tasks,acceptance,by_id
+
+
+def _digest(saved):
+    return sha256(json.dumps(saved,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+
+
+def _selections(saved,tasks,by_id):
+    registration=saved["registered_followup"]
+    index={t.id:t for t in tasks}
+    rows=[]
+    for task_id in registration["physical_task_ids"]:
+        task=index[task_id]
+        for method in registration["physical_methods"]:
+            job=f"s{registration['physical_seed']}_{method}_test"
+            group=[r for r in by_id[job] if r["task_id"]==task_id]
+            budget=next(j["plan"]["original_vitis_calls_per_episode"] for j in saved["jobs"] if j["id"]==job)
+            if len(group)!=budget:
+                raise ValueError("Incomplete original physical selection episode")
+            selected=select_trial(group)
+            base={"id":f"{task_id}__{method}","task_id":task_id,"method":method,
+                  "job":job,"part":task.part,"selected_original_case":None,"prepared":False}
+            if selected is None:
+                rows.append({**base,"status":"NO_QUALIFIED_HLS_CASE_NO_REPLACEMENT"});continue
+            src=Path(selected["native_case"])
+            row={**base,"selected_original_case":str(src),"original_state_sha256":selected["native_state_sha256"],
+                 "original_qualified_hls_latency_ns":selected["qualified_latency_ns"],
+                 "clock_ns":selected["requested_clock_ns"],"step":selected["step"]}
+            try:
+                inv=_attested(src/"vitis_invocation.json","vitis_hls",src/"run_hls.tcl",src/"model.cpp",src/"tb.cpp")
+                inventory=inventory_vitis_rtl(src)
+                if (not _native_tool_identity(inv,"vitis_hls") or not inventory["rtl_sha256"]
+                    or inv["rtl_output_sha256"]!=inventory["rtl_sha256"]
+                    or inv["rom_output_sha256"]!=inventory["rom_sha256"]):
+                    raise ValueError("Original RTL/ROM differs from Vitis attestation")
+                tcl=make_vivado_tcl(part=task.part,clock_ns=row["clock_ns"])
+                rows.append({**row,"prepared":True,"status":"SOURCE_READY_NOT_ROUTED",
+                             "source_sha256":{n:_sha(src/n) for n in SOURCE_FILES},
+                             "original_invocation_sha256":_sha(src/"vitis_invocation.json"),
+                             "rtl_inventory":inventory,"vivado_tcl_sha256":sha256(tcl.encode()).hexdigest()})
+            except (OSError,ValueError,TypeError,KeyError) as error:
+                rows.append({**row,"status":"ORIGINAL_RTL_UNAVAILABLE_NO_REPLACEMENT","reason":str(error)})
+    return rows
+
+
+def _verify_inputs(dest,row):
+    if dest.is_symlink() or not dest.is_dir():
+        raise ValueError("Unsafe physical case root")
+    if any(_sha(dest/n)!=d for n,d in row["source_sha256"].items()):
+        raise ValueError("Staged original source changed")
+    if inventory_vitis_rtl(dest)!=row["rtl_inventory"] or _sha(dest/"vivado"/"run_vivado.tcl")!=row["vivado_tcl_sha256"]:
+        raise ValueError("Staged RTL/ROM/Tcl changed")
+
+
+def prepare(saved,root):
+    root=Path(root).expanduser().absolute()
+    if root.exists() or root.is_symlink() or root.resolve().is_relative_to(Path(saved["root"]).resolve()):
+        raise ValueError("Follow-up requires a fresh root outside the immutable native study")
+    tasks,_,by_id=_audited_full(saved)
+    rows=_selections(saved,tasks,by_id)
+    root.parent.mkdir(parents=True,exist_ok=True)
+    with TemporaryDirectory(dir=root.parent,prefix=".rl-followup-") as tmp:
+        stage=Path(tmp)/"followup";stage.mkdir()
+        for row in rows:
+            if not row["prepared"]:continue
+            src=Path(row["selected_original_case"]);dest=stage/"physical"/row["id"]
+            (dest/RTL).mkdir(parents=True)
+            vd=dest/"vivado";vd.mkdir()
+            for n in SOURCE_FILES:shutil.copyfile(src/n,dest/n)
+            inventory=row["rtl_inventory"]
+            for n in (*inventory["rtl_sha256"],*inventory["rom_sha256"]):shutil.copyfile(src/RTL/n,dest/RTL/n)
+            for n in inventory["rom_sha256"]:shutil.copyfile(src/RTL/n,vd/n)
+            (vd/"run_vivado.tcl").write_text(make_vivado_tcl(part=row["part"],clock_ns=row["clock_ns"]))
+            _verify_inputs(dest,row)
+            if not compare_staged_roms(vd,inventory["rom_sha256"])["matches_original_roms"]:
+                raise ValueError("Staged ROM payload differs from original")
+        result={"schema":SCHEMA,"plan_sha256":_digest(saved),"source_revision_sha":saved["source_revision_sha"],
+                "registered_followup":saved["registered_followup"],"physical_cases":rows,
+                "reference_tasks":saved["registered_followup"]["reference_task_ids"],
+                "native_calls_by_prepare":0,"physical_ready_count":sum(r["prepared"] for r in rows)}
+        _write_json_new(stage/"followup.json",result)
+        if root.exists() or root.is_symlink():raise FileExistsError("Follow-up root appeared during preparation")
+        stage.rename(root)
+    return result
+
+
+def _load(saved,root):
+    root=Path(root).expanduser().absolute()
+    tasks,acceptance,by_id=_audited_full(saved)
+    doc=json.loads(_regular_file(root/"followup.json").read_text())
+    if (doc.get("schema")!=SCHEMA or doc["plan_sha256"]!=_digest(saved)
+        or doc["registered_followup"]!=saved["registered_followup"]
+        or doc["reference_tasks"]!=saved["registered_followup"]["reference_task_ids"]
+        or doc["physical_cases"]!=_selections(saved,tasks,by_id)):
+        raise ValueError("Original follow-up plan or selected evidence changed")
+    return root,doc,tasks,acceptance
+
+
+def _reference_environment(task,saved,root):
+    return _environment(task,root=root/"source_only_reference",calls_per_episode=1,native=False,
+        vitis=saved["options"]["vitis"],timeout=saved["options"]["timeout"],
+        clock_regime="fixed",reward_mode=saved["options"]["reward_mode"],
+        reward_reference_ns=saved["options"]["reward_reference_ns"])
+
+
+def _audit_reference(case,task,saved,acceptance):
+    env=_reference_environment(task,saved,case.parent)
+    try:
+        row=audit_native_case(case,env.initial,env.samples)
+        _validated_native_result(row,case=case,state=env.initial,plan=planned_case(env.initial,env.samples))
+        if _case_tool_identity([{"native_case":str(case)}])!=acceptance["tool_identity"]:
+            raise ValueError("Reference Vitis identity differs from accepted smoke")
+        return {"task_id":task.id,"status":"AUDITED_REFERENCE","qualified":row["qualified"],
+                "qualified_latency_ns":row["hls_estimated_latency_ns"],"audit":row,"included_in_learning_budget":False}
+    finally:env.close()
+
+
+def run_reference(saved,root,ident,authorize):
+    if type(authorize) is not int or authorize!=1:raise ValueError("Exact one original Vitis call authorization required")
+    root,doc,tasks,acceptance=_load(saved,root)
+    if ident not in doc["reference_tasks"]:raise ValueError("Unknown preregistered reference task")
+    task=next(t for t in tasks if t.id==ident);case=root/"reference"/ident
+    if case.exists() or case.is_symlink():raise FileExistsError("Reference case already attempted; no retry")
+    _check_full_launch(acceptance,vitis=saved["options"]["vitis"],root=case,calls=1)
+    env=_reference_environment(task,saved,root)
+    try:
+        execute_native_case(case,env.initial,env.samples,vitis=saved["options"]["vitis"],timeout_seconds=saved["options"]["timeout"])
+    finally:env.close()
+    return _audit_reference(case,task,saved,acceptance)
+
+
+def _physical_result(dest,row):
+    _verify_inputs(dest,row);vd=dest/"vivado";receipt=vd/"vivado_invocation.json"
+    if not receipt.exists():return {"id":row["id"],"status":"PREPARED_NOT_RUN","strict_clean_DRC_E4":False}
+    _regular_file(receipt)
+    inv=_attested(receipt,"vivado",vd/"run_vivado.tcl",dest/"model.cpp",dest/"tb.cpp")
+    inventory=row["rtl_inventory"]
+    if (not _native_tool_identity(inv,"vivado") or inv["rtl_input_sha256"]!=inventory["rtl_sha256"]
+        or inv["rom_input_sha256"]!=inventory["rom_sha256"] or inv.get("inputs_stable_during_execution") is not True
+        or inv.get("rom_inputs_stable_during_execution") is not True or inv.get("staged_rom_inputs_stable_during_execution") is not True
+        or not compare_staged_roms(vd,inventory["rom_sha256"])["matches_original_roms"]):
+        raise ValueError("Original Vivado invocation/RTL/ROM provenance not qualified")
+    result=parse_vivado_reports(vd)
+    if (set(result["raw_report_sha256"])!={"route_status.rpt","timing_summary.rpt","utilization.rpt","drc.rpt"}
+        or any(inv["fresh_report_sha256"].get(n)!=d for n,d in result["raw_report_sha256"].items())):
+        raise ValueError("Physical reports not fresh and complete")
+    timing=result["timing"];drc=result["drc"];util=result["utilization"]
+    complete=all(type(util.get(k)) in (int,float) and isfinite(util[k]) and util[k]>=0 for k in ("lut","ff","dsp","bram"))
+    strict=bool(complete and result["routed_nets_complete"] and timing["timing_met"]
+                and drc["summary_verified"] and drc["clean"] and drc["violations"]==0)
+    return {"id":row["id"],"status":"STRICT_CLEAN_DRC_OOC_E4" if strict else "ROUTED_OBSERVATION_NOT_STRICT_E4",
+            "strict_clean_DRC_E4":strict,"original_hls_estimated_latency_ns":row["original_qualified_hls_latency_ns"],
+            "requested_clock_ns":row["clock_ns"],"physical_report":result,"board_inference_measured":False}
+
+
+def run_physical(saved,root,ident,authorize,*,vivado="vivado",timeout=14400):
+    if type(authorize) is not int or authorize!=1:raise ValueError("Exact one original Vivado call authorization required")
+    root,doc,_,_=_load(saved,root)
+    row=next((x for x in doc["physical_cases"] if x["id"]==ident and x["prepared"]),None)
+    if row is None:raise ValueError("Unknown or unavailable preregistered physical case")
+    dest=root/"physical"/ident;_verify_inputs(dest,row);vd=dest/"vivado"
+    if any((vd/n).exists() or (vd/n).is_symlink() for n in ("vivado_invocation.json","logs","reports",".launch.lock")):
+        raise FileExistsError("Original physical case already attempted; no retry")
+    # Strict stable ROM policy; no DRC waiver. Create-only launch marker.
+    with (vd/".launch.lock").open("x"):
+        run_vivado(dest,executable=vivado,timeout_seconds=timeout)
+    return _physical_result(dest,row)
+
+
+def audit(saved,root):
+    root,doc,tasks,acceptance=_load(saved,root);reference=[];physical=[]
+    for task in tasks:
+        if task.id not in doc["reference_tasks"]:continue
+        case=root/"reference"/task.id
+        if not case.exists():
+            reference.append({"task_id":task.id,"status":"NOT_RUN"});continue
+        try:reference.append(_audit_reference(case,task,saved,acceptance))
+        except (ValueError,OSError,TypeError,KeyError,RuntimeError) as e:
+            reference.append({"task_id":task.id,"status":"NOT_AUDITED","reason":str(e)})
+    for row in doc["physical_cases"]:
+        if not row["prepared"]:
+            physical.append({"id":row["id"],"status":row["status"],"strict_clean_DRC_E4":False});continue
+        try:physical.append(_physical_result(root/"physical"/row["id"],row))
+        except (ValueError,OSError,TypeError,KeyError,RuntimeError) as e:
+            physical.append({"id":row["id"],"status":"NOT_AUDITED","reason":str(e),"strict_clean_DRC_E4":False})
+    return {"schema":SCHEMA,"native_calls_by_audit":0,"reference":reference,"physical":physical,
+            "strict_clean_DRC_E4_count":sum(r["strict_clean_DRC_E4"] for r in physical),
+            "board_deployment_qualified":False}
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--plan-file",required=True);p.add_argument("--root",required=True)
+    modes=p.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--prepare",action="store_true");modes.add_argument("--audit",action="store_true")
+    modes.add_argument("--run-reference-task");modes.add_argument("--run-physical-case")
+    p.add_argument("--authorize-calls",type=int)
+    p.add_argument("--vivado",default="vivado");p.add_argument("--vivado-timeout",type=int,default=14400)
+    a=p.parse_args(argv)
+    try:
+        saved=json.loads(_regular_file(Path(a.plan_file)).read_text())
+        if a.prepare or a.audit:
+            if a.authorize_calls is not None:raise ValueError("Preparation/audit authorizes zero vendor calls")
+            result=prepare(saved,a.root) if a.prepare else audit(saved,a.root)
+        elif a.run_reference_task:result=run_reference(saved,a.root,a.run_reference_task,a.authorize_calls)
+        else:result=run_physical(saved,a.root,a.run_physical_case,a.authorize_calls,vivado=a.vivado,timeout=a.vivado_timeout)
+        print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
+    except (OSError,ValueError,KeyError,TypeError,RuntimeError) as error:
+        print(f"Follow-up stopped: {type(error).__name__}: {error}",file=sys.stderr);return 2
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

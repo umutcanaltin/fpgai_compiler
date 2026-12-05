@@ -18,7 +18,7 @@ import sys
 from ..infrastructure.hardware_native import _regular_file
 from ..agents.hardware_algorithms import NO_CHECKPOINT_METHODS, METHODS
 from .hardware_campaign import (
-    TASK_SCHEMA, SPLITS, campaign_plan, read_tasks,
+    TASK_SCHEMA, SPLITS, campaign_plan, read_tasks, _TASK_KEYS,
 )
 from .hardware_regimes import (
     onnx_structure_sha256, onnx_operator_family,
@@ -36,6 +36,11 @@ def _task_definition(task):
     record["onnx"] = str(task.onnx.resolve(strict=True))
     record["samples"] = str(task.samples.resolve(strict=True))
     return record
+
+
+def _manifest_row(record):
+    """Do not feed derived provenance fields back into the task reader."""
+    return {k:v for k,v in record.items() if k in _TASK_KEYS and v is not None}
 
 
 def _pick_cohort(candidates, *, network_regime, clock_regime):
@@ -131,7 +136,7 @@ def plan_scenario_suite(tasks, *, holdout="structure", seed=101,
                     cohort = _pick_cohort(
                         available, network_regime=network, clock_regime=clock,
                     )
-                    is_heldout = split != "train"
+                    is_heldout = split != "train" or method == "untrained_gnn"
                     needs_checkpoint = is_heldout and method not in NO_CHECKPOINT_METHODS
                     placeholder_checkpoint = (
                         "__REQUIRES_PINNED_ORIGINAL_TRAINING_CHECKPOINT__"
@@ -200,20 +205,14 @@ def write_scenario_suite(root: str | Path, suite: dict):
         if case["status"] != "SOURCE_PLAN_AVAILABLE":
             continue
         path = folder / (case["id"] + ".json")
-        records = [{
-            key: value for key, value in task.items()
-            if key not in ("onnx_sha256", "samples_sha256")
-        } for task in case["task_definitions"]]
+        records = [_manifest_row(task) for task in case["task_definitions"]]
         with path.open("x", encoding="utf-8") as f:
             json.dump({"schema": TASK_SCHEMA, "tasks": records},
                       f, sort_keys=True, indent=2, allow_nan=False)
             f.write("\n")
         # Validate new path resolves to original immutable model and samples.
         check = read_tasks(path)
-        if [(t.onnx_sha256, t.samples_sha256) for t in check] != [
-            (t["onnx_sha256"], t["samples_sha256"])
-            for t in case["task_definitions"]
-        ]:
+        if [_task_definition(t) for t in check] != case["task_definitions"]:
             raise ValueError("Scenario references changed during suite allocation")
     # Also write full source train/validation/test manifests.
     for split in SPLITS:
@@ -224,15 +223,10 @@ def write_scenario_suite(root: str | Path, suite: dict):
         with (root / f"tasks_{split}.json").open("x", encoding="utf-8") as f:
             json.dump({
                 "schema": TASK_SCHEMA,
-                "tasks": [{
-                    k: v for k, v in task.items()
-                    if k not in ("onnx_sha256", "samples_sha256")
-                } for task in all_split],
+                "tasks": [_manifest_row(task) for task in all_split],
             }, f, sort_keys=True, indent=2, allow_nan=False)
             f.write("\n")
-        if [t.onnx_sha256 for t in read_tasks(root / f"tasks_{split}.json")] != [
-            t["onnx_sha256"] for t in all_split
-        ]:
+        if [_task_definition(t) for t in read_tasks(root / f"tasks_{split}.json")] != all_split:
             raise ValueError("Suite split manifest changed the original models")
     with (root / "suite.json").open("x", encoding="utf-8") as f:
         json.dump(suite, f, sort_keys=True, indent=2, allow_nan=False)

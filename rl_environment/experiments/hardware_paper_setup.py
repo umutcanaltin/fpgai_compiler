@@ -102,6 +102,8 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
             "smoke_calls": smoke["total_native_call_budget"], "full_calls": full["total_native_call_budget"],
             "full_native_calls_by_split": full["native_calls_by_split"],
             "full_job_count": len(full["jobs"]), "full_graphs_by_split": full["distinct_graphs_by_split"],
+            "separate_reference_native_calls":len(full["registered_followup"]["reference_task_ids"]),
+            "separate_max_vivado_calls":full["registered_followup"]["physical_max_vivado_calls"],
             "native_launches_authorized": False,
         })
     if _source_revision() != revision or _runtime_identity() != runtime:
