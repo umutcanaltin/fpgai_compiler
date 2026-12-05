@@ -1,4 +1,4 @@
-**2026-11-05 HW-RL-05 checkpoint/replay note:** The new
+**2026-12-05 HW-RL-14:** Explicit audited completed-episode boundary continuation only on the current source-pinned branch. Same immutable native evidence, exact additional-call authorization and exclusive runner lock. Mid-episode attempts remain preserved and non-resumable; never auto-retry or overwrite. CPU/native validation pending. Historical notes below remain historical.\n\n**2026-11-05 HW-RL-05 checkpoint/replay note:** The new
 `rl_environment/hardware_checkpoint.py` persists source-pinned,
 tensor-only shared-GNN weights, Adam moments and torch CPU RNG after
 completed audited native episodes. It never calls `torch.load`,

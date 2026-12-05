@@ -20,6 +20,7 @@ import csv
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
+import os
 from math import isfinite
 from pathlib import Path
 import re
@@ -34,10 +35,10 @@ from ..agents.hardware_algorithms import (
     METHODS, BASELINE_METHODS, NO_CHECKPOINT_METHODS, AdaptiveHardwareSearch, HardwareEpisodicTrainer, RandomHardwarePolicy,
     create_hardware_method,
 )
-from ..infrastructure.hardware_checkpoint import save_training_state
+from ..infrastructure.hardware_checkpoint import save_training_state, load_training_state
 from ..agents.hardware_agent import original_hls_diagnostics
-from ..environments.hardware_gym import GymHardwareNativeEnv, MAX_ACTIONS
-from ..infrastructure.hardware_native import _regular_file, audit_native_case
+from ..environments.hardware_gym import GymHardwareNativeEnv, MAX_ACTIONS, _validated_native_result
+from ..infrastructure.hardware_native import _regular_file, audit_native_case, planned_case
 from ..environments.hardware_space import (
     HardwareEdit, candidate_actions, initial_state, transition,
 )
@@ -475,12 +476,112 @@ def _choose_admitted_action(agent, environment, observation, *,
     )
 
 
+def _assert_boundary_inventory(root, completed, calls_per_episode, *, trained):
+    """Refuse orphaned attempts or uncommitted checkpoint artifacts.
+
+    Only completed episode boundaries can continue; no file is removed or
+    repaired by this function. Native files inside an audited case are left
+    to the original native auditor.
+    """
+    expected = {f"episode_{i:06d}" for i in range(completed)}
+
+    def entries(path):
+        if not path.exists() and not path.is_symlink():
+            return {}
+        if path.is_symlink() or not path.is_dir():
+            raise ValueError(f"Unsafe campaign directory: {path}")
+        return {p.name: p for p in path.iterdir()}
+
+    outer = entries(root / "episodes")
+    if set(outer) != expected:
+        raise ValueError("Unjournaled or missing native episode; cannot continue at boundary")
+    for episode in outer.values():
+        inner = entries(episode)
+        if set(inner) != {"episode_000000"}:
+            raise ValueError("Unexpected original episode inventory")
+        case_files = entries(inner["episode_000000"])
+        names = {f"case_{j:04d}" for j in range(calls_per_episode)}
+        receipts = {f"step_{j:04d}.json" for j in range(calls_per_episode)}
+        if set(case_files) != names | receipts:
+            raise ValueError("Unjournaled or missing native case/step receipt")
+        if any(case_files[n].is_symlink() or not case_files[n].is_dir() for n in names):
+            raise ValueError("Unsafe original native case directory")
+        for n in receipts:
+            _regular_file(case_files[n])
+    for name in ("checkpoints", "training_state"):
+        snapshots = entries(root / name)
+        if set(snapshots) != (expected if trained else set()):
+            raise ValueError("Unjournaled or missing original checkpoint directory")
+        if any(p.is_symlink() or not p.is_dir() for p in snapshots.values()):
+            raise ValueError("Unsafe original checkpoint directory")
+
+
+def _boundary_progress(root, plan, *, tasks):
+    if (root / "summary.json").exists() or (root / "summary.json").is_symlink():
+        raise ValueError("Completed campaign cannot be resumed")
+    verdict = audit_campaign(root=root, tasks=tasks, allow_incomplete=True)
+    records = _read_jsonl(root / "episodes.jsonl")
+    count = len(records)
+    calls = plan["original_vitis_calls_per_episode"]
+    if count < 1 or count > plan["episodes"]:
+        raise ValueError("Resume requires at least one completed audited episode")
+    if verdict["original_native_cases_replayed"] != count * calls:
+        raise ValueError("Interrupted mid-episode; preserve original cases; boundary resume refused")
+    trained = not plan["evaluation"] and plan["method"] not in NO_CHECKPOINT_METHODS
+    _assert_boundary_inventory(root, count, calls, trained=trained)
+    return count, verdict["original_native_cases_replayed"], verdict["qualified_cases"]
+
+
 def run_campaign(*, tasks, plan: dict, output_root: str | Path,
                  authorized_calls: int, checkpoint: str | None,
-                 vitis: str, timeout: int, stochastic_evaluation: bool):
+                 vitis: str, timeout: int, stochastic_evaluation: bool,
+                 resume: bool = False, stop_after_episodes: int | None = None):
+    """Exclusive foreground run; explicit segment authorization, no implicit retries."""
+    from fcntl import flock, LOCK_EX, LOCK_NB, LOCK_UN
     _revalidate_campaign_plan(
-        tasks, plan, authorized_calls=authorized_calls, checkpoint=checkpoint,
+        tasks, plan, authorized_calls=plan["planned_max_original_vitis_calls"],
+        checkpoint=checkpoint,
     )
+    if type(resume) is not bool:
+        raise ValueError("Explicit Boolean resume required")
+    if type(authorized_calls) is not int or authorized_calls < 0:
+        raise ValueError("Exact nonnegative integer segment authorization required")
+    if stop_after_episodes is not None and (
+            type(stop_after_episodes) is not int or stop_after_episodes < 1):
+        raise ValueError("Positive completed-episode segment size required")
+    root = Path(output_root).expanduser().absolute()
+    if root.is_symlink():
+        raise ValueError("Campaign root cannot be symlinked")
+    # Keep path spelling for legacy direct campaign callers/step receipts.
+    lock_root = root.parent.resolve(strict=False)
+    lock_root.mkdir(parents=True, exist_ok=True)
+    lock = lock_root / f".{root.name}.native-campaign.lock"
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            flock(fd, LOCK_EX | LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("Another native runner owns this campaign") from exc
+        return _run_campaign_locked(
+            tasks=tasks, plan=plan, output_root=output_root,
+            authorized_calls=authorized_calls, checkpoint=checkpoint, vitis=vitis,
+            timeout=timeout, stochastic_evaluation=stochastic_evaluation,
+            resume=resume, stop_after_episodes=stop_after_episodes,
+        )
+    finally:
+        flock(fd, LOCK_UN)
+        os.close(fd)
+
+
+def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
+                         checkpoint, vitis, timeout, stochastic_evaluation,
+                         resume, stop_after_episodes):
+    # The complete campaign budget is preregistered; each foreground segment
+    # authorizes only its exact additional native invocations.
+    if not resume:
+        expected_episodes = min(plan["episodes"], stop_after_episodes or plan["episodes"])
+        if authorized_calls != expected_episodes * plan["original_vitis_calls_per_episode"]:
+            raise ValueError("Exact authorized segment native-call budget required")
     if type(stochastic_evaluation) is not bool:
         raise ValueError("Explicit Boolean stochastic evaluation mode required")
     if stochastic_evaluation and not plan["evaluation"]:
@@ -491,8 +592,12 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
     # private build products can remain, but are never silently committed.
     source_rev = _source_revision()
     root = Path(output_root).expanduser()
-    if root.exists() or root.is_symlink():
+    if root.is_symlink():
+        raise ValueError("Native campaign root cannot be symlinked")
+    if not resume and root.exists():
         raise FileExistsError("Create-only native campaign root already exists")
+    if resume and not root.is_dir():
+        raise ValueError("Existing native campaign required for resume")
     schedule = episode_schedule(
         tasks, split=plan["split"], episodes=plan["episodes"], seed=plan["seed"]
     )
@@ -523,12 +628,15 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
         _validate_frozen_checkpoint(
             checkpoint_manifest, plan=plan, schedule=schedule, source_rev=source_rev,
         )
-    root.mkdir(parents=True, exist_ok=False)
     metadata = {
         **plan, "source_only_plan": False, "native_execution_authorized": True,
         "source_revision_sha": source_rev, "original_cases_private": True,
         "task_definitions": [task.metadata() for task in tasks],
-        "training_checkpoint_resume_supported": False,
+        "training_checkpoint_resume_supported": True,
+        "resume_policy": "explicit_audited_completed_episode_boundary_only",
+        "episode_rng_policy": "continuous_training_torch_rng_independent_evaluation_episode_seed",
+        "vitis_executable": vitis,
+        "vitis_timeout_seconds": timeout,
         "stochastic_evaluation": stochastic_evaluation,
         "frozen_checkpoint_manifest": checkpoint_manifest,
         "checkpoint_training_reward_mode": (
@@ -549,12 +657,41 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
         ),
         "independent_campaign_audit_completed": False,
     }
-    _write_json_new(root / "campaign.json", metadata)
     journal = root / "trials.jsonl"
     episode_journal = root / "episodes.jsonl"
     total_calls = 0
     qualified_calls = 0
-    for i, task in enumerate(schedule):
+    start = 0
+    if resume:
+        original = json.loads(_regular_file(root / "campaign.json").read_text())
+        if original != metadata:
+            raise ValueError("Resume source, plan, input, tool or checkpoint provenance changed")
+        start, total_calls, qualified_calls = _boundary_progress(root, plan, tasks=tasks)
+        if not plan["evaluation"] and plan["method"] not in NO_CHECKPOINT_METHODS:
+            last = root / "training_state" / f"episode_{start-1:06d}"
+            restored = load_training_state(
+                agent, last, method=plan["method"], source_revision_sha=source_rev,
+            )
+            previous_policy = root / "checkpoints" / f"episode_{start-1:06d}"
+            with np.load(_regular_file(previous_policy / "shared_hardware_gnn.npz"),
+                         allow_pickle=False) as tensors:
+                state = agent.policy.state_dict()
+                if set(tensors.files) != set(state) or any(
+                    not np.array_equal(tensors[k], v.detach().cpu().numpy())
+                    for k, v in state.items()
+                ):
+                    raise ValueError("Training snapshot and original evaluation policy disagree")
+            if restored["metadata"]["episode"] != start-1:
+                raise ValueError("Training snapshot episode differs from audited boundary")
+    stop = min(len(schedule), start + (stop_after_episodes or len(schedule)))
+    if authorized_calls != (stop-start) * plan["original_vitis_calls_per_episode"]:
+        raise ValueError("Exact authorized additional native-call budget required")
+    if not resume:
+        root.mkdir(parents=True, exist_ok=False)
+        _write_json_new(root / "campaign.json", metadata)
+    call_ceiling = total_calls + authorized_calls
+    for i in range(start, stop):
+        task = schedule[i]
         environment = _environment(
             task, root=root / "episodes" / f"episode_{i:06d}",
             calls_per_episode=plan["original_vitis_calls_per_episode"],
@@ -566,8 +703,15 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
             ),
         )
         observation, info = environment.reset(seed=plan["seed"] + i)
-        if isinstance(agent, AdaptiveHardwareSearch):
-            agent.reset_episode()
+        if isinstance(agent, RandomHardwarePolicy):
+            agent.rng = np.random.default_rng(np.random.SeedSequence([plan["seed"], i]))
+            if isinstance(agent, AdaptiveHardwareSearch):
+                agent.reset_episode()
+        elif plan["evaluation"]:
+            # Freeze parameters, and give every heldout episode its own
+            # reproducible stream independent of the preceding tasks.
+            from ..agents.hardware_agent import torch
+            torch.manual_seed(plan["seed"] + i)
         rewards = []
         best = None
         gradient_receipt = None
@@ -579,8 +723,8 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
                     stochastic_evaluation=stochastic_evaluation,
                 )
             )
-            if total_calls >= authorized_calls:
-                raise RuntimeError("Native Vitis call authorization exceeded")
+            if total_calls >= call_ceiling:
+                raise RuntimeError("Native Vitis segment call authorization exceeded")
             # Gym.step() rebuilds the action catalog for the NEXT state,
             # so the exact pre-step offer was captured above.
             observation, reward, terminated, truncated, info = environment.step(action)
@@ -698,6 +842,10 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
         "physical_fpga_measurements": False,
         "native_replay_completed": False,
     }
+    if stop != len(schedule):
+        return {**result, "status": "PAUSED_AT_COMPLETED_EPISODE_BOUNDARY",
+                "episodes": stop, "planned_episodes": len(schedule),
+                "remaining_native_calls": plan["planned_max_original_vitis_calls"]-total_calls}
     _write_json_new(root / "summary.json", result)
     return result
 
@@ -862,6 +1010,8 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
                 case.parent / f"step_{j:04d}.json"
             ).read_text())
             independent = audit_native_case(case, state, samples)
+            _validated_native_result(independent, case=case, state=state,
+                                     plan=planned_case(state, samples))
             if (receipt["original_case_audit"] != independent
                     or receipt["reward"] != trial["reward"]
                     or receipt.get("reward_mode") != contract["reward_mode"]
@@ -948,6 +1098,9 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
         and (directory / "summary.json").is_file()
     )
     if complete:
+        _assert_boundary_inventory(directory, metadata["episodes"],
+                                   metadata["original_vitis_calls_per_episode"],
+                                   trained=not metadata["evaluation"] and metadata["method"] not in NO_CHECKPOINT_METHODS)
         summary = json.loads(_regular_file(directory / "summary.json").read_text())
         expected_summary = {
             "schema": CAMPAIGN_SCHEMA,
@@ -1017,6 +1170,10 @@ def main(argv=None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--execute-native", action="store_true")
     mode.add_argument("--audit", action="store_true")
+    parser.add_argument("--resume", action="store_true",
+                        help="Explicit resume of an audited completed episode boundary")
+    parser.add_argument("--stop-after-episodes", type=int,
+                        help="Run at most this many complete episodes in this foreground segment")
     parser.add_argument("--allow-incomplete", action="store_true",
                         help="Only for read-only provisional audit of interrupted studies")
     parser.add_argument("--vitis", default="vitis_hls")
@@ -1025,6 +1182,8 @@ def main(argv=None) -> int:
     try:
         if args.allow_incomplete and not args.audit:
             raise ValueError("Incomplete provisional audit flag requires --audit")
+        if (args.resume or args.stop_after_episodes is not None) and not args.execute_native:
+            raise ValueError("Resume/segment options require explicit --execute-native")
         tasks = read_tasks(args.tasks)
         if args.audit:
             if not args.output_root:
@@ -1037,7 +1196,7 @@ def main(argv=None) -> int:
             plan = campaign_plan(
                 tasks=tasks, split=args.split, method=args.method,
                 episodes=args.episodes, calls_per_episode=args.calls_per_episode,
-                total_authorized_calls=args.max_total_vitis_calls,
+                total_authorized_calls=(None if args.execute_native else args.max_total_vitis_calls),
                 seed=args.seed, evaluation=args.evaluation,
                 checkpoint=args.checkpoint, hidden=args.hidden,
                 ppo_epochs=args.ppo_epochs, ppo_clip=args.ppo_clip,
@@ -1061,6 +1220,7 @@ def main(argv=None) -> int:
                     checkpoint=args.checkpoint,
                     vitis=args.vitis, timeout=args.timeout,
                     stochastic_evaluation=args.stochastic_evaluation,
+                    resume=args.resume, stop_after_episodes=args.stop_after_episodes,
                 )
             else:
                 output = plan

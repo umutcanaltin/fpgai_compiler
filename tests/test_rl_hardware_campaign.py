@@ -340,3 +340,42 @@ def test_hw10_frozen_checkpoint_checks_separate_manifest_holdout(tmp_path):
                 {**manifest, **change}, plan=plan,
                 schedule=(distinct,), source_rev="a" * 40,
             )
+
+
+def test_hw14_boundary_inventory_refuses_unjournaled_native_attempt(tmp_path):
+    root = tmp_path / "study"
+    inner = root / "episodes" / "episode_000000" / "episode_000000"
+    (inner / "case_0000").mkdir(parents=True)
+    (inner / "step_0000.json").write_text("{}")
+    campaign._assert_boundary_inventory(root, 1, 1, trained=False)
+    (inner / "case_0001").mkdir()
+    with pytest.raises(ValueError, match="Unjournaled"):
+        campaign._assert_boundary_inventory(root, 1, 1, trained=False)
+
+
+def test_hw14_boundary_resume_rejects_mid_episode_even_with_provisional_audit(tmp_path, monkeypatch):
+    (tmp_path / "episodes.jsonl").write_text('{"episode":0}\n')
+    monkeypatch.setattr(campaign, "audit_campaign", lambda **kw: {
+        "original_native_cases_replayed": 3, "qualified_cases": 1})
+    plan = {"episodes": 3, "original_vitis_calls_per_episode": 2,
+            "evaluation": False, "method": "ppo"}
+    with pytest.raises(ValueError, match="mid-episode"):
+        campaign._boundary_progress(tmp_path, plan, tasks=())
+
+
+def test_hw14_segment_budget_rejected_without_native_execution(tmp_path, monkeypatch):
+    tasks = campaign.read_tasks(_manifest(tmp_path))
+    plan = campaign.campaign_plan(
+        tasks=tasks, split="train", method="random", episodes=2,
+        calls_per_episode=2, total_authorized_calls=None, seed=101,
+        evaluation=False, checkpoint=None, hidden=32, ppo_epochs=3, ppo_clip=.2,
+    )
+    monkeypatch.setattr(campaign, "_environment",
+                        lambda *a, **k: pytest.fail("Native setup must not begin"))
+    with pytest.raises(ValueError, match="segment native-call budget"):
+        campaign.run_campaign(
+            tasks=tasks, plan=plan, output_root=tmp_path / "native",
+            authorized_calls=4, checkpoint=None, vitis="DO_NOT_CALL_VITIS",
+            timeout=1, stochastic_evaluation=False, stop_after_episodes=1,
+        )
+    assert not (tmp_path / "native").exists()

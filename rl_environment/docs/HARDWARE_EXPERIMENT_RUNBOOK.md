@@ -65,3 +65,12 @@ Optional PPO ablations increase this total.
 
 Reports only include independently complete audited jobs; absent/failed
 jobs are explicit. Use a fresh output directory for each report.
+
+## Controlled episode segments and continuation (HW-RL-14)
+
+Example: the four-call PPO smoke training job may be run in two segments.
+
+    fpgai-rl-hardware-experiment --plan-file build/hw12_smoke_plan.json --run-job s111_ppo_train --stop-after-episodes 1 --authorize-calls 2
+    fpgai-rl-hardware-experiment --plan-file build/hw12_smoke_plan.json --resume-job s111_ppo_train --authorize-calls 2
+
+Use the exact original plan and source, not a new output directory. Resume only after an independently audited completed prefix, with no orphaned native attempts. A crash inside an episode remains provisional and requires diagnosis; never delete case directories or silently repeat calls. A segment that ends before the full campaign has no completed summary and cannot satisfy experiment dependencies.

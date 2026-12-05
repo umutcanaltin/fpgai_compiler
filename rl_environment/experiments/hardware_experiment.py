@@ -126,6 +126,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         "distinct_graphs_by_split": {k: len(v) for k, v in split_hashes.items()},
         "native_calls_by_split": counts, "total_native_call_budget": sum(counts.values()),
         "native_calls_by_planner": 0, "automatic_resume_supported": False,
+        "explicit_episode_boundary_resume_supported": True,
         "test_reserved_for_full_profile": profile == "smoke",
         "physical_fpga_measurements": False,
     }
@@ -158,18 +159,21 @@ def audit_job(job, tasks):
     return receipt
 
 
-def execute_job(saved, ident, authorized_calls):
+def execute_job(saved, ident, authorized_calls, *, resume=False, stop_after_episodes=None):
     tasks = _rebuild(saved)
     by_id = {j["id"]: j for j in saved["jobs"]}
     if ident not in by_id:
         raise ValueError("Unknown preregistered job")
     job = by_id[ident]
     plan = job["plan"]
-    if (type(authorized_calls) is not int
-            or authorized_calls != plan["planned_max_original_vitis_calls"]):
+    if type(authorized_calls) is not int or authorized_calls < 0:
         raise ValueError("Exact preregistered job-call authorization required")
-    if Path(job["root"]).exists() or Path(job["root"]).is_symlink():
-        raise FileExistsError("Original native job already exists; audit, do not overwrite")
+    if not resume:
+        segment = min(plan["episodes"], stop_after_episodes or plan["episodes"])
+        if authorized_calls != segment * plan["original_vitis_calls_per_episode"]:
+            raise ValueError("Exact preregistered job-call authorization required")
+        if Path(job["root"]).exists() or Path(job["root"]).is_symlink():
+            raise FileExistsError("Original native job already exists; audit or explicitly resume")
     from shutil import which
     if which(saved["options"]["vitis"]) is None:
         raise FileNotFoundError("Configured original Vitis executable is unavailable")
@@ -182,8 +186,12 @@ def execute_job(saved, ident, authorized_calls):
         checkpoint=plan["checkpoint_loaded_for_frozen_evaluation"],
         vitis=saved["options"]["vitis"], timeout=saved["options"]["timeout"],
         stochastic_evaluation=job["stochastic_evaluation"],
+        resume=resume, stop_after_episodes=stop_after_episodes,
     )
-    audit = audit_job(job, tasks)
+    if result["status"] == "PAUSED_AT_COMPLETED_EPISODE_BOUNDARY":
+        audit = audit_campaign(root=job["root"], tasks=tasks, allow_incomplete=True)
+    else:
+        audit = audit_job(job, tasks)
     return {"job": ident, "native_summary": result, "independent_audit": audit}
 
 
@@ -203,16 +211,22 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--run-job", help="Execute ONE preregistered foreground job")
     mode.add_argument("--audit-job", help="Audit ONE existing original job, zero Vitis calls")
+    mode.add_argument("--resume-job", help="Continue ONE job from an independently audited episode boundary")
+    parser.add_argument("--stop-after-episodes", type=int)
     parser.add_argument("--authorize-calls", type=int)
     args = parser.parse_args(argv)
     try:
         path = Path(args.plan_file).expanduser().absolute()
-        if args.run_job or args.audit_job:
+        if args.stop_after_episodes is not None and not (args.run_job or args.resume_job):
+            raise ValueError("Segment size requires run/resume job")
+        if args.run_job or args.audit_job or args.resume_job:
             saved = json.loads(_regular_file(path).read_text())
             if args.tasks or args.root:
                 raise ValueError("Existing plan pins original manifest and root")
-            if args.run_job:
-                result = execute_job(saved, args.run_job, args.authorize_calls)
+            if args.run_job or args.resume_job:
+                result = execute_job(saved, args.run_job or args.resume_job,
+                                     args.authorize_calls, resume=bool(args.resume_job),
+                                     stop_after_episodes=args.stop_after_episodes)
             else:
                 if args.authorize_calls is not None:
                     raise ValueError("Read-only audit needs no native call authorization")
