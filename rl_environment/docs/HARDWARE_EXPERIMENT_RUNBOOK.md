@@ -100,3 +100,7 @@ Only after successful CPU/source acceptance and checking the local Vitis setup a
     python -m rl_environment.experiments.hardware_experiment --plan-file build/hw17_smoke_plan.json --run-smoke --authorize-calls 40
 
 For extended controls, use a fresh prefix with --extended-controls; the planned budget is 104 calls (without representation ablations). Status lists the fresh-job remaining budget. A partially executed job must be independently inspected and explicitly resumed at a valid completed boundary before bulk smoke continues. Full launch remains per-job with pinned smoke acceptance.
+
+## Fresh-policy and structural-holdout gate (HW-RL-18)
+
+The source gate now exercises all selected methods and GNN ablations on real compiler-derived observations, including heldout source-only graph loading. No optimizer update or native evidence is produced. Checkpoints created by new native campaigns include original training structural fingerprints and replay checks expected optimizer update counts; old campaigns must be audited with their pinned original source.

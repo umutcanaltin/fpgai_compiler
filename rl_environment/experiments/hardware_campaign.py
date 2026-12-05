@@ -48,7 +48,7 @@ from ..reward import (
 )
 from ..study import _append_jsonl, _source_revision, _write_json_new
 from .hardware_regimes import (
-    CLOCK_REGIMES, NETWORK_REGIMES, validate_experiment_regimes,
+    CLOCK_REGIMES, NETWORK_REGIMES, validate_experiment_regimes, onnx_structure_sha256,
 )
 
 TASK_SCHEMA = "fpgai-research/hardware-rl-tasks/v1"
@@ -89,7 +89,7 @@ def _file_hash(path: Path) -> str:
 
 def read_tasks(path: str | Path) -> tuple[HardwareTask, ...]:
     """Validate immutable task inputs and prohibit train/heldout overlap."""
-    source = _regular_file(Path(path).expanduser(), max_bytes=1_000_000)
+    source = _regular_file(Path(path).expanduser().absolute(), max_bytes=1_000_000)
     document = json.loads(source.read_text(encoding="utf-8"))
     if not isinstance(document, dict) or set(document) != {"schema", "tasks"}:
         raise ValueError("Expected exact hardware RL task schema and tasks")
@@ -172,6 +172,10 @@ def campaign_plan(*, tasks, split, method, episodes, calls_per_episode,
                   reward_reference_ns=DEFAULT_HARDWARE_REFERENCE_NS):
     if method not in METHODS:
         raise ValueError("Unsupported hardware optimization method")
+    if any(type(x) is not bool for x in (evaluation, message_passing, use_trial_history)):
+        raise ValueError("Evaluation and representation flags must be typed booleans")
+    if type(episodes) is not int or not 1 <= episodes <= 1000:
+        raise ValueError("Explicit bounded integer episode count required")
     if split in ("validation", "test") and not evaluation:
         raise ValueError("Heldout validation/test tasks require frozen --evaluation; training is forbidden")
     if (type(calls_per_episode) is not int
@@ -265,7 +269,7 @@ def _validate_frozen_checkpoint(manifest, *, plan, schedule, source_rev):
     """Check declared training provenance, including separate task manifests.
 
     This checks provenance consistency, not a replay of optimizer dynamics.
-    An exact-model holdout is weaker than a structural graph holdout.
+    Both exact model bytes and structure fingerprints must be disjoint for heldout evaluation.
     """
     if (manifest.get("campaign_source_sha") != source_rev
             or manifest.get("algorithm") != plan["method"]
@@ -290,6 +294,16 @@ def _validate_frozen_checkpoint(manifest, *, plan, schedule, source_rev):
     if plan["split"] in ("validation", "test") and any(
             t.onnx_sha256 in training_hashes for t in schedule):
         raise ValueError("Frozen checkpoint training ONNX overlaps heldout evaluation")
+    graph_by_task = manifest.get("training_graph_sha256_by_task")
+    train_ids = {row["id"] for row in records if row["split"] == "train"}
+    if (not isinstance(graph_by_task, dict) or set(graph_by_task) != train_ids
+            or any(not isinstance(d, str) or re.fullmatch(r"[0-9a-f]{64}", d) is None
+                   for d in graph_by_task.values())):
+        raise ValueError("Frozen checkpoint lacks complete structural training provenance")
+    if plan["split"] in ("validation", "test"):
+        exposed = set(graph_by_task.values())
+        if any(onnx_structure_sha256(t.onnx) in exposed for t in schedule):
+            raise ValueError("Frozen checkpoint graph structure overlaps heldout evaluation")
     if (plan["clock_regime"] == "search"
             and manifest.get("clock_regime", "search") != "search"):
         raise ValueError("Cannot run clock search using a policy trained without the Beta clock head")
@@ -331,7 +345,7 @@ def _environment(task: HardwareTask, *, root: Path,
 
 
 def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
-                     calls_per_episode):
+                     calls_per_episode, policy_plans=()):
     """Check actual source compiler, Gym spaces and at least one novel action.
 
     Temporary paths are never used for vendor execution or original cases.
@@ -345,6 +359,15 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
     if hardware_native.write_vitis_package is not package.write_vitis_package:
         raise RuntimeError("Hardware native writer is not bound to current compiler source")
     checks = []
+    # Check every unique method/representation configuration, without
+    # loading a trained checkpoint or doing any optimization. These are
+    # fresh seeded policies, not evidence that a learned policy succeeds.
+    configs = {}
+    for plan in policy_plans:
+        key = (plan["method"], plan["hidden"], plan["message_passing"], plan["trial_history"],
+               plan["ppo_epochs"], plan["ppo_clip"])
+        configs[key] = plan
+    from ..agents.hardware_agent import torch
     with TemporaryDirectory(prefix="fpgai-rl-source-preflight-") as directory:
         root = Path(directory)
         for task in tasks:
@@ -367,8 +390,32 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                 if index == 0:
                     period = 32. if period != 32. else 2.
                 state = env.preview_action((index, period))
+                policy_checks = []
+                for key, plan in configs.items():
+                    agent = create_hardware_method(
+                        plan["method"], seed=plan["seed"], hidden=plan["hidden"],
+                        ppo_epochs=plan["ppo_epochs"] or 3, ppo_clip=plan["ppo_clip"] or .2,
+                        message_passing=plan["message_passing"],
+                        use_trial_history=plan["trial_history"],
+                    )
+                    if isinstance(agent, RandomHardwarePolicy):
+                        action, tape, _, candidate, rejected = _choose_admitted_action(
+                            agent, env, obs, train=False, stochastic_evaluation=False)
+                    else:
+                        with torch.no_grad():
+                            action, tape, _, candidate, rejected = _choose_admitted_action(
+                                agent, env, obs, train=False, stochastic_evaluation=True)
+                    if tape is not None or agent.updates != 0 or candidate.state_sha256 == info["state_sha256"]:
+                        raise RuntimeError("Source preflight unexpectedly trained or selected a no-op")
+                    policy_checks.append({
+                        "method": key[0], "message_passing": key[2],
+                        "trial_history": key[3], "action_index": int(action[0]),
+                        "clock_ns": float(action[1]), "source_state_sha256": candidate.state_sha256,
+                        "rejected_source_proposals": rejected,
+                    })
                 checks.append({
                     "task_id": task.id, "source_actions": len(allowed),
+                    "fresh_policy_proposals": policy_checks,
                     "initial_state_sha256": info["state_sha256"],
                     "preview_state_sha256": state.state_sha256,
                     "onnx_sha256": task.onnx_sha256,
@@ -565,7 +612,7 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
         except BlockingIOError as exc:
             raise RuntimeError("Another native runner owns this campaign") from exc
         return _run_campaign_locked(
-            tasks=tasks, plan=plan, output_root=output_root,
+            tasks=tasks, plan=plan, output_root=root,
             authorized_calls=authorized_calls, checkpoint=checkpoint, vitis=vitis,
             timeout=timeout, stochastic_evaluation=stochastic_evaluation,
             resume=resume, stop_after_episodes=stop_after_episodes,
@@ -622,6 +669,8 @@ def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
         message_passing=plan["message_passing"],
         use_trial_history=plan["trial_history"],
     )
+    training_graphs = ({t.id: onnx_structure_sha256(t.onnx) for t in tasks if t.split == "train"}
+                       if not plan["evaluation"] and plan["method"] not in NO_CHECKPOINT_METHODS else None)
     checkpoint_manifest = None
     if checkpoint is not None:
         checkpoint_manifest = agent.load_private(
@@ -779,6 +828,7 @@ def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
                 "episode": i,
                 "algorithm": plan["method"],
                 "task_manifest_provenance": [x.metadata() for x in tasks],
+                "training_graph_sha256_by_task": training_graphs,
                 "learning_mode": "online_original_hls",
                 "reward_mode": plan.get("reward_mode", "best_improvement"),
                 "reward_reference_ns": plan.get(
@@ -866,7 +916,7 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
     This does not replay policy optimizer dynamics (eval-only checkpoints).
     Incomplete/corrupt campaigns are never mislabeled complete.
     """
-    directory = Path(root).expanduser()
+    directory = Path(root).expanduser().absolute()
     metadata = json.loads(_regular_file(directory / "campaign.json").read_text())
     if metadata.get("schema") != CAMPAIGN_SCHEMA:
         raise ValueError("Unknown native hardware campaign schema")
@@ -938,7 +988,34 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
     count = 0
     qualified = 0
     groups = {}
-    for t in trials:
+    calls_per_episode = metadata["original_vitis_calls_per_episode"]
+    trained = not metadata["evaluation"] and metadata["method"] not in NO_CHECKPOINT_METHODS
+    for ordinal, t in enumerate(trials):
+        if (type(t.get("episode")) is not int or type(t.get("step")) is not int
+                or (t["episode"], t["step"]) != divmod(ordinal, calls_per_episode)):
+            raise ValueError("Original native trial journal is not a contiguous ordered prefix")
+        gradient = t.get("gradient")
+        if not trained:
+            if gradient is not None:
+                raise ValueError("Frozen evaluation/classical control contains a gradient receipt")
+        elif metadata["method"] == "actor_critic":
+            if (not isinstance(gradient, dict)
+                    or gradient.get("schema") != "fpgai-research/rl-hardware-online-gradient/v1"
+                    or gradient.get("shared_policy_updates") != ordinal + 1
+                    or gradient.get("original_audit_state_sha256") != t["native_state_sha256"]
+                    or gradient.get("original_native_calls") != t["step"] + 1
+                    or gradient.get("qualified") is not t["qualified"]
+                    or gradient.get("reward") != t["reward"]):
+                raise ValueError("Original actor-critic update receipt disagrees")
+        else:
+            epochs = metadata["ppo_epochs"] if metadata["method"] == "ppo" else 1
+            if (not isinstance(gradient, dict)
+                    or gradient.get("schema") != "fpgai-research/hardware-rl-audited-buffer/v1"
+                    or gradient.get("algorithm") != metadata["method"]
+                    or gradient.get("buffered_steps") != t["step"] + 1
+                    or gradient.get("qualified") is not t["qualified"]
+                    or gradient.get("gradient_updates") != t["episode"] * epochs):
+                raise ValueError("Original episodic policy buffer receipt disagrees")
         groups.setdefault(t["episode"], []).append(t)
     for episode_index, group in sorted(groups.items()):
         if not 0 <= episode_index < metadata["episodes"]:
@@ -1065,8 +1142,23 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
                     float(x["reward"]) for x in group
                 )) > 1e-10):
             raise ValueError("Original episode reward/censoring summary was altered")
-        trained = not metadata["evaluation"] and metadata["method"] not in NO_CHECKPOINT_METHODS
         if trained:
+            updates_per_episode = (calls_per_episode if metadata["method"] == "actor_critic"
+                                   else metadata["ppo_epochs"] if metadata["method"] == "ppo" else 1)
+            expected_updates = (i+1) * updates_per_episode
+            receipt = record.get("gradient_receipt")
+            if metadata["method"] == "actor_critic":
+                if receipt is not None:
+                    raise ValueError("Actor-critic must use per-trial gradient receipts")
+            elif (not isinstance(receipt, dict)
+                    or receipt.get("schema") != "fpgai-research/hardware-rl-episodic-gradient/v1"
+                    or receipt.get("algorithm") != metadata["method"]
+                    or receipt.get("audited_steps") != calls_per_episode
+                    or receipt.get("qualified_steps") != record["qualified_calls"]
+                    or receipt.get("source_state_sha256") != [t["native_state_sha256"] for t in group]
+                    or receipt.get("total_optimizer_updates") != expected_updates
+                    or len(receipt.get("gradient_epochs", ())) != updates_per_episode):
+                raise ValueError("Original episodic optimizer receipt disagrees")
             export = directory / "checkpoints" / f"episode_{i:06d}"
             training = directory / "training_state" / f"episode_{i:06d}"
             hashes = {
@@ -1087,12 +1179,15 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
                     or pm.get("message_passing") != metadata["message_passing"]
                     or pm.get("trial_history") != metadata["trial_history"]
                     or pm.get("task_manifest_provenance") != metadata["task_definitions"]
+                    or pm.get("training_graph_sha256_by_task") != {
+                        t.id: onnx_structure_sha256(t.onnx) for t in tasks if t.split == "train"}
+                    or pm.get("online_updates") != expected_updates
                     or tm.get("source_revision_sha") != metadata["source_revision_sha"]
                     or tm.get("algorithm") != metadata["method"]
                     or tm.get("updates") != pm.get("online_updates")):
                 raise ValueError("Original episode checkpoint provenance or tensor hashes disagree")
         elif any(record.get(k) is not None for k in (
-                "checkpoint_hashes", "evaluation_only_checkpoint", "full_optimizer_rng_snapshot")):
+                "checkpoint_hashes", "evaluation_only_checkpoint", "full_optimizer_rng_snapshot", "gradient_receipt")):
             raise ValueError("Frozen evaluation or classical control contains training checkpoint")
     complete = (
         count == expected and len(episode_records) == metadata["episodes"]

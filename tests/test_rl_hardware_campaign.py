@@ -309,7 +309,7 @@ def test_hw10_rejects_noncanonical_schedule_before_native(tmp_path, monkeypatch)
     assert not root.exists()
 
 
-def test_hw10_frozen_checkpoint_checks_separate_manifest_holdout(tmp_path):
+def test_hw10_frozen_checkpoint_checks_separate_manifest_holdout(tmp_path, monkeypatch):
     from dataclasses import replace
 
     original = campaign.read_tasks(_manifest(tmp_path))[0]
@@ -318,6 +318,7 @@ def test_hw10_frozen_checkpoint_checks_separate_manifest_holdout(tmp_path):
         "campaign_source_sha": "a" * 40, "algorithm": "ppo",
         "trained_on_original_vitis_hls": True, "online_updates": 1,
         "task_manifest_provenance": [original.metadata()],
+        "training_graph_sha256_by_task": {original.id: "c"*64},
         "clock_regime": "search",
     }
     plan = {"method": "ppo", "split": "test", "clock_regime": "search"}
@@ -326,6 +327,12 @@ def test_hw10_frozen_checkpoint_checks_separate_manifest_holdout(tmp_path):
             manifest, plan=plan, schedule=(heldout,), source_rev="a" * 40,
         )
     distinct = replace(heldout, onnx_sha256="b" * 64)
+    monkeypatch.setattr(campaign, "onnx_structure_sha256", lambda path: "c"*64)
+    with pytest.raises(ValueError, match="graph structure overlaps"):
+        campaign._validate_frozen_checkpoint(
+            manifest, plan=plan, schedule=(distinct,), source_rev="a" * 40,
+        )
+    monkeypatch.setattr(campaign, "onnx_structure_sha256", lambda path: "d"*64)
     campaign._validate_frozen_checkpoint(
         manifest, plan=plan, schedule=(distinct,), source_rev="a" * 40,
     )
@@ -379,3 +386,14 @@ def test_hw14_segment_budget_rejected_without_native_execution(tmp_path, monkeyp
             timeout=1, stochastic_evaluation=False, stop_after_episodes=1,
         )
     assert not (tmp_path / "native").exists()
+
+
+def test_hw18_campaign_refuses_nonboolean_flags(tmp_path):
+    tasks = campaign.read_tasks(_manifest(tmp_path))
+    with pytest.raises(ValueError, match="typed booleans"):
+        campaign.campaign_plan(
+            tasks=tasks, split="train", method="random", episodes=1,
+            calls_per_episode=1, total_authorized_calls=None, seed=111,
+            evaluation="false", checkpoint=None, hidden=64,
+            ppo_epochs=3, ppo_clip=.2,
+        )

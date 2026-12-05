@@ -512,8 +512,11 @@ class HardwareGraphTrainer:
                 "this tensor-only checkpoint supports evaluation only"
             )
         dest = Path(directory)
-        manifest = json.loads((dest / "manifest.json").read_text())
-        path = dest / "shared_hardware_gnn.npz"
+        from ..infrastructure.hardware_native import _regular_file
+        if dest.is_symlink() or not dest.is_dir():
+            raise ValueError("Missing or unsafe private policy directory")
+        manifest = json.loads(_regular_file(dest / "manifest.json", max_bytes=4_000_000).read_text())
+        path = _regular_file(dest / "shared_hardware_gnn.npz")
         if (manifest.get("schema") != "fpgai-research/rl-hardware-policy/v1"
                 or manifest.get("pretrained") is not False
                 or manifest.get("message_passing") != self.policy.message_passing
@@ -524,12 +527,18 @@ class HardwareGraphTrainer:
             expected = self.policy.state_dict()
             if set(saved.files) != set(expected):
                 raise ValueError("Checkpoint tensor names differ from shared GNN")
-            values = {
-                k: torch.tensor(saved[k], dtype=expected[k].dtype)
-                for k in expected
-            }
+            values = {}
+            for k, tensor in expected.items():
+                array = saved[k]
+                if (array.shape != tuple(tensor.shape)
+                        or array.dtype != tensor.detach().cpu().numpy().dtype
+                        or not np.isfinite(array).all()):
+                    raise ValueError("Private checkpoint tensor shape, dtype or finiteness mismatch")
+                values[k] = torch.from_numpy(array.copy())
+        if type(manifest.get("online_updates")) is not int or manifest["online_updates"] < 0:
+            raise ValueError("Invalid private policy update count")
         self.policy.load_state_dict(values, strict=True)
-        self.updates = int(manifest["online_updates"])
+        self.updates = manifest["online_updates"]
         return manifest
 
 

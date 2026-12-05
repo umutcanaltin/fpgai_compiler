@@ -469,6 +469,7 @@ def main(argv=None):
                 tasks, clock_regime=args.clock_regime, reward_mode=args.reward_mode,
                 reward_reference_ns=args.reward_reference_ns,
                 calls_per_episode=saved["jobs"][0]["plan"]["original_vitis_calls_per_episode"],
+                policy_plans=[job["plan"] for job in saved["jobs"]],
             )
             _write_json_new(path, saved)
             result = {"plan_file": str(path), "preflight": preflight,

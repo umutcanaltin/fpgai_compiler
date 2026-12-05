@@ -193,3 +193,21 @@ def test_new_hw05_installed_cli_help_outside_checkout(
     assert proc.returncode == 0, proc.stdout + "\n" + proc.stderr
     assert all(flag in proc.stdout for flag in flags)
     assert not list(tmp_path.iterdir()), "CLI --help must create no native cases"
+
+
+@pytest.mark.parametrize("entrypoint,flags", [
+    ("fpgai-rl-hardware-experiment", ("--run-smoke", "--resume-job", "--acceptance")),
+    ("fpgai-rl-hardware-report", ("--plan-file", "--output")),
+    ("fpgai-rl-hardware-suite", ("--tasks", "--holdout", "--output-root")),
+])
+def test_new_research_cli_entrypoints_outside_repo(tmp_path, entrypoint, flags):
+    executable = Path(sysconfig.get_path("scripts")) / entrypoint
+    if not executable.is_file():
+        pytest.skip("Install editable research package")
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    env.pop("PYTHONHOME", None)
+    proc = subprocess.run([str(executable), "--help"], cwd=tmp_path,
+                          env=env, text=True, capture_output=True, timeout=60, check=False)
+    assert proc.returncode == 0, proc.stderr
+    assert all(flag in proc.stdout for flag in flags)

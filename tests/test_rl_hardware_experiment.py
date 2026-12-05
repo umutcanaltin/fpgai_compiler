@@ -140,3 +140,33 @@ def test_bulk_smoke_exact_remaining_budget_and_no_partial_retry(tmp_path, monkey
     Path(job["root"]).mkdir(parents=True)
     with pytest.raises(ValueError, match="Existing incomplete job"):
         experiment.run_smoke(saved, 40)
+
+
+def test_policy_source_preflight_exercises_real_fresh_policies(tmp_path):
+    pytest.importorskip("gymnasium")
+    pytest.importorskip("torch")
+    manifest = make_demo_catalog(tmp_path / "catalog", clock_ns=32.)
+    tasks = read_tasks(manifest)
+    plan = experiment.build_plan(
+        tasks, tasks_path=manifest, root=tmp_path / "native", source_sha="a"*40,
+        profile="smoke", seeds=[111], clock_regime="fixed",
+        reward_mode="dense_latency", reward_reference_ns=10000., ablations=True,
+        extended_controls=True, vitis="DO_NOT_CALL_VITIS", timeout=1,
+    )
+    from rl_environment.infrastructure import hardware_native
+    # No vendor code may be reached from this preflight.
+    from unittest.mock import patch
+    with patch.object(hardware_native, "execute_native_case",
+                      side_effect=AssertionError("source-only preflight invoked native")):
+        result = experiment.source_preflight(
+            tasks[:1], clock_regime="fixed", reward_mode="dense_latency",
+            reward_reference_ns=10000., calls_per_episode=4,
+            policy_plans=[j["plan"] for j in plan["jobs"]])
+    assert result["native_vitis_calls"] == 0
+    proposals = result["tasks"][0]["fresh_policy_proposals"]
+    assert len(proposals) == 12
+    assert {row["method"] for row in proposals} == {
+        "actor_critic", "reinforce", "ppo", "random", "local_adaptive",
+        "bayes_linear", "untrained_gnn", "gp_ucb", "parzen_local", "elite_mutation"}
+    assert all(row["clock_ns"] == 32. for row in proposals)
+    assert not (tmp_path / "native").exists()

@@ -174,8 +174,8 @@ def load_training_state(trainer: HardwareGraphTrainer, directory: str | Path,
             array = stored[f"weight_{i:04d}"]
             if array.shape != tuple(expected[name].shape):
                 raise ValueError("Private GNN tensor shape mismatch")
-            if array.dtype != expected[name].detach().cpu().numpy().dtype:
-                raise ValueError("Private GNN tensor dtype mismatch")
+            if array.dtype != expected[name].detach().cpu().numpy().dtype or not np.isfinite(array).all():
+                raise ValueError("Private GNN tensor dtype/finiteness mismatch")
             weights[name] = torch.from_numpy(array.copy())
         optimizer_state = {}
         for key, tensor_names in m["optimizer_tensor_names"].items():
@@ -184,12 +184,20 @@ def load_training_state(trainer: HardwareGraphTrainer, directory: str | Path,
                 raise ValueError("Unsupported optimizer parameter ID")
             if tensor_names and set(tensor_names) != _ADAM_KEYS:
                 raise ValueError("Missing optimizer moments in private checkpoint")
-            optimizer_state[index] = {
-                name: torch.from_numpy(
-                    stored[f"opt_{index:04d}_{name}"].copy()
-                )
-                for name in tensor_names
-            }
+            parameter = list(trainer.policy.parameters())[index]
+            optimizer_state[index] = {}
+            for name in tensor_names:
+                array = stored[f"opt_{index:04d}_{name}"]
+                if not np.isfinite(array).all():
+                    raise ValueError("Private Adam tensor is nonfinite")
+                if name == "step":
+                    if array.shape != () or float(array) < 0 or float(array) != int(array):
+                        raise ValueError("Private Adam step tensor is invalid")
+                elif (array.shape != tuple(parameter.shape)
+                      or array.dtype != parameter.detach().cpu().numpy().dtype
+                      or (name == "exp_avg_sq" and np.any(array < 0))):
+                    raise ValueError("Private Adam moment tensor is invalid")
+                optimizer_state[index][name] = torch.from_numpy(array.copy())
         if set(optimizer_state) != set(range(len(list(trainer.policy.parameters())))):
             raise ValueError("Missing original optimizer parameter slots")
         rng = stored["torch_cpu_rng"]
