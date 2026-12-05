@@ -18,6 +18,7 @@ from .hardware_experiment import (build_plan, _compatible_smoke_plan, _rebuild, 
                                   verify_smoke_acceptance, _case_bytes)
 from .hardware_campaign import _regular_file, _read_jsonl
 from ..evaluation.hardware_capacity import smoke_projection
+from ..evaluation.hardware_clock_comparison import clock_comparison_contract
 from .hardware_regimes import onnx_structure_sha256
 
 DEFAULT_SEEDS = (111, 222, 333, 444, 555)
@@ -120,6 +121,7 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
               "main_native_budget_excludes_reference_and_vivado":True,
               "native_calls_by_setup":0, "native_training_started":False,
               "fixed_search_separate_studies":True,
+              "registered_clock_comparison":clock_comparison_contract(clock_regimes),
               "physical_implementation_qualified":False}
     _write_json_new(root/"setup.json", result)
     return result
@@ -136,6 +138,8 @@ def readiness(root):
     for kind in ("full","smoke"):
         if _hash(saved[f"{kind}_catalog"]) != saved[f"{kind}_catalog_sha256"]:
             raise ValueError("Original paper catalog changed")
+    if saved.get("registered_clock_comparison") != clock_comparison_contract([r["clock_regime"] for r in saved["registrations"]]):
+        raise ValueError("Original clock comparison contract changed")
     rows = []
     for reg in saved["registrations"]:
         regime=reg["clock_regime"]

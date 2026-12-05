@@ -1,3 +1,5 @@
+**2026-12-05 HW-RL-31:** Owner prohibits GitHub Actions for this research. Do not add, run, or dispatch workflows. Preserve matched clock protocols and independent native audit; no causal clock-head or independent-cohort claim.
+
 **2026-12-05 HW-RL-28–30:** Prepare all paper plans before original native work; source-only receipts are not E3. Preserve exact plan/receipt hashes, distinct phase budgets, complete audited publication cohorts and separately authorized physical/reference studies. No outcome-dependent replacement or original-case edits.
 
 **2026-12-05 HW-RL-26/27:** Source-derived contract features are not physical QoR. Keep the matched feature-masking ablation and tensor/runtime provenance. Native phase execution requires exact fresh foreground budget and independently audited earlier phases, no hidden retries or background launches.

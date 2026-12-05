@@ -287,7 +287,8 @@ def report(saved, output):
                 registered = saved["registered_analysis"]["primary_test_task_ids"]
                 budget = max(j["plan"]["original_vitis_calls_per_episode"] for j in saved["jobs"] if j["plan"]["split"] == "test")
                 rows = [x for x in grouped_budget.get(("test", baseline, candidate, budget), ()) if x["task_id"] in registered]
-                stats = summarize_budget(rows, expected_seeds=saved["options"]["seeds"], expected_tasks=registered)
+                stats = summarize_budget(rows, expected_seeds=saved["options"]["seeds"], expected_tasks=registered,
+                                         request_intervals=True)
                 primary_results.append({"baseline": baseline, "candidate": candidate, "split": "test", "budget": budget,
                     "primary_endpoint": True, "workload_scope": "base_catalog_only",
                     "status": "COMPLETE_MATCHED_COHORT" if stats else "INCOMPLETE_MATCHED_COHORT", **(stats or {})})
