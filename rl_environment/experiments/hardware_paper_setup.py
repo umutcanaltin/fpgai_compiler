@@ -176,22 +176,31 @@ def readiness(root):
                 raise ValueError("Incomplete original setup source-preflight receipt")
         _compatible_smoke_plan(plans["full"],_rebuild(plans["full"]))
         supplements=reg["supplemental_studies"]
+        supplemental_status={}
         if "device_transfer" in supplements:
             from .hardware_device_transfer import load as load_transfer
             folder=study/"device_transfer"
             if _hash(folder/"transfer.json")!=supplements["device_transfer"]["manifest_sha256"]:
                 raise ValueError("Original transfer registration changed")
-            load_transfer(folder)
+            transfer,_,_,target_smoke=load_transfer(folder)
+            supplemental_status["device_transfer"]={"target_smoke_status":experiment_status(target_smoke),
+                "registered_evaluation_jobs":len(transfer["jobs"]),
+                "fresh_evaluation_calls":sum(j["plan"]["planned_max_original_vitis_calls"] for j in transfer["jobs"] if not Path(j["root"]).exists())}
         if "external_hls4ml" in supplements:
             from .hardware_external import _load as load_external
             folder=study/"external_hls4ml"
             if _hash(folder/"external.json")!=supplements["external_hls4ml"]["manifest_sha256"]:
                 raise ValueError("Original external registration changed")
-            load_external(folder)
+            _,external,_,_=load_external(folder)
+            supplemental_status["external_hls4ml"]={"registered_cases":len(external["cases"]),
+                "source_ready_cases":sum(x["prepared"] for x in external["cases"]),
+                "source_unavailable_cases":sum(not x["prepared"] for x in external["cases"]),
+                "fresh_prepared_cases":sum(x["prepared"] and not (folder/x["task_id"]/".launch").exists() for x in external["cases"])}
         smoke_status=experiment_status(plans["smoke"])
         full_status=experiment_status(plans["full"])
         row={"clock_regime":regime,"smoke_status":smoke_status,"full_status":full_status,
-             "smoke_accepted":False,"capacity_projection":None}
+             "smoke_accepted":False,"capacity_projection":None,
+             "supplemental_status":supplemental_status}
         try:
             acceptance=verify_smoke_acceptance(plans["smoke"])
             row["smoke_accepted"]=True

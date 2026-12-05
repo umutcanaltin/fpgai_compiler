@@ -200,6 +200,24 @@ def _load(root):
         if row["prepared"]:
             p=root/t.id/"project"
             _verify_inventory(p,row["project_files_sha256"])
+            e1=_json(p/"research_baseline.json")
+            reg=saved["registration"]
+            if (e1.get("schema")!="fpgai-research/hls4ml-baseline/v2"
+                or e1.get("model_sha256")!=t.onnx_sha256
+                or e1.get("hls4ml_version")!=reg["hls4ml_version"]
+                or e1.get("part")!=t.part or e1.get("clock_ns")!=t.initial_clock_ns
+                or e1.get("reuse_factor")!=reg["reuse_factor"]
+                or e1.get("precision")!=f"ap_fixed<{reg['precision_bits']},{reg['integer_bits']},AP_RND,AP_SAT>"
+                or e1.get("backend")!="Vitis" or e1.get("io_type")!="io_parallel"
+                or e1.get("native_synthesis")!="NOT_EXECUTED"):
+                raise ValueError("Original external source receipt no longer matches registered compiler configuration")
+            for item in e1["generated_cpp_source_inventory"]:
+                rel=item["relative_path"]
+                if row["project_files_sha256"].get(rel)!=item["sha256"]:
+                    raise ValueError("Original external generated C++ source identity changed")
+            options=(p/"build_opt.tcl").read_text()
+            if options!=_options(options):
+                raise ValueError("External build options differ from registered CSim+CSynth stages")
             x,y=_reference(t)
             if (list(x.shape)!=row["inputs"] or list(y.shape)!=row["outputs"]
                 or (p/"tb_data"/"tb_input_features.dat").read_text()!=_text(x)
@@ -213,7 +231,7 @@ def _observations(project,case,row,receipt):
             "raw_metrics":None,"numeric_max_absolute_error":None,"timing":None,
             "status":"NATIVE_INVOCATION_NOT_QUALIFIED"}
     _verify_inventory(project,row["project_files_sha256"])
-    if (receipt.get("completed_successfully") is not True or receipt["returncode"]!=0
+    if (receipt.get("completed_successfully") is not True or receipt.get("timed_out") is not False or receipt["returncode"]!=0
         or not _native_tool_identity(receipt,"vitis_hls")
         or receipt["stdout_sha256"]!=_sha(case/"stdout.log") or receipt["stderr_sha256"]!=_sha(case/"stderr.log")
         or receipt["prepared_files_sha256"]!=row["project_files_sha256"]):
@@ -309,7 +327,12 @@ def report(root,output):
         case=root/row["task_id"]
         if not row["prepared"]:
             rows.append({"task_id":row["task_id"],"status":row["status"],"qualified":False,"qualified_latency_ns":None});continue
-        if not (case/"native.json").is_file():raise ValueError("Prepared external case still lacks an original native receipt")
+        if not (case/"native.json").is_file():
+            if not (case/".launch").is_file():
+                raise ValueError("Prepared external case has not been attempted")
+            rows.append({"task_id":row["task_id"],"status":"ATTEMPT_INCOMPLETE_NO_NATIVE_RECEIPT",
+                         "qualified":False,"qualified_latency_ns":None})
+            continue
         receipt=_json(case/"native.json")
         if (receipt.get("executable"),receipt.get("tool_version_output"))!=(acceptance["tool_identity"]["executable"],acceptance["tool_identity"]["version_output"]):
             raise ValueError("External vendor identity differs from original study")

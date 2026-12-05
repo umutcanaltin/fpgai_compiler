@@ -210,7 +210,7 @@ def run_job(root,ident,authorize):
 
 def report(root,output):
     saved,source,tasks,smoke=load(root)
-    _,a,_=_audited_full(source)
+    _,a,original_trials=_audited_full(source)
     b=verify_smoke_acceptance(smoke)
     if a["tool_identity"]!=b["tool_identity"]:raise ValueError("Source/target tool identity differs")
     trials={}
@@ -237,15 +237,56 @@ def report(root,output):
             stats=summarize_budget(rows,expected_seeds=seeds,expected_tasks=ids,request_intervals=False)
             if stats is None:raise ValueError("Incomplete transfer cohort")
             summaries.append({"baseline":control,"candidate":"ppo","budget":budget,**stats})
+    # Matched source/target best-so-far curves use identical network/seed
+    # cells. Different device caps can change feasibility; a conditional
+    # ratio is not a same-device speedup or a cross-vendor result.
+    device_rows=[]
+    device_summaries=[]
+    source_control_summaries=[]
+    for seed in seeds:
+        for method in METHODS:
+            key=f"s{seed}_{method}_test"
+            aa={t:[r for r in original_trials[key] if r["task_id"]==t] for t in ids}
+            bb={t:[r for r in trials[key] if r["task_id"]==t] for t in ids}
+            device_rows.extend({"method":method,**row} for row in paired_budget_rows(
+                aa,bb,seed=seed,split="test",baseline_label="source_device",candidate_label="target_device",calls=calls))
+        for control in ("random","untrained_gnn"):
+            ca=original_trials[f"s{seed}_{control}_test"]
+            po=original_trials[f"s{seed}_ppo_test"]
+            source_control_summaries.extend(paired_budget_rows(
+                {t:[r for r in ca if r["task_id"]==t] for t in ids},
+                {t:[r for r in po if r["task_id"]==t] for t in ids},seed=seed,split="test",
+                baseline_label=control,candidate_label="ppo",calls=calls))
+    advantage=[]
+    for budget in range(1,calls+1):
+        for method in METHODS:
+            rows=[r for r in device_rows if r["method"]==method and r["budget"]==budget]
+            stats=summarize_budget(rows,expected_seeds=seeds,expected_tasks=ids,request_intervals=False)
+            if stats is None:raise ValueError("Incomplete source/target matched device cohort")
+            device_summaries.append({"method":method,"budget":budget,**stats})
+        for control in ("random","untrained_gnn"):
+            prior=summarize_budget([r for r in source_control_summaries if r["baseline"]==control and r["budget"]==budget],
+                                    expected_seeds=seeds,expected_tasks=ids,request_intervals=False)
+            if prior is None:raise ValueError("Incomplete source control cohort")
+            target=next(r for r in summaries if r["baseline"]==control and r["budget"]==budget)
+            advantage.append({"control":control,"candidate":"ppo","budget":budget,
+                "source_win_score":prior["candidate_win_score"],"target_win_score":target["candidate_win_score"],
+                "target_minus_source_win_score":target["candidate_win_score"]-prior["candidate_win_score"],
+                "descriptive_not_causal_or_independent":True})
     output=Path(output).expanduser().absolute()
     if output.exists() or output.is_symlink():raise FileExistsError("Transfer report create-only")
     output.mkdir(parents=True,exist_ok=False)
     _csv(output/"paired_transfer_trials.csv",paired)
     _csv(output/"transfer_summary.csv",summaries)
+    _csv(output/"paired_source_target_trials.csv",device_rows)
+    _csv(output/"source_target_summary.csv",device_summaries)
+    _csv(output/"learning_advantage_retention.csv",advantage)
     result={"schema":SCHEMA,"transfer_plan_sha256":digest(Path(root)/"transfer.json"),
             "target":saved["target"],"complete_audited_target_cohort":True,
             "zero_target_training_updates":True,"native_calls_by_report":0,
             "final_budget":calls,"final_endpoints":[r for r in summaries if r["budget"]==calls],
+            "final_source_target_endpoints":[r for r in device_summaries if r["budget"]==calls],
+            "final_learning_advantage_retention":[r for r in advantage if r["budget"]==calls],
             "cross_vendor_or_physical_speedup_claimed":False}
     _write_json_new(output/"summary.json",result)
     return result
