@@ -40,7 +40,7 @@ from ..agents.hardware_agent import original_hls_diagnostics
 from ..environments.hardware_gym import GymHardwareNativeEnv, MAX_ACTIONS, _validated_native_result
 from ..infrastructure.hardware_native import _regular_file, audit_native_case, planned_case
 from ..environments.hardware_space import (
-    HardwareEdit, candidate_actions, initial_state, transition,
+    HardwareEdit, candidate_actions, initial_state, transition, compile_state,
 )
 from ..reward import (
     HARDWARE_REWARD_MODES, DEFAULT_HARDWARE_REFERENCE_NS,
@@ -344,6 +344,34 @@ def _environment(task: HardwareTask, *, root: Path,
     )
 
 
+def _source_package_preflight(state, samples, destination):
+    """Build the exact vendor input package, without executing any vendor tool."""
+    from ..infrastructure import hardware_native
+    from fpgai_research.toolchains.vitis_hls import package
+    artifact = compile_state(state)
+    source = hardware_native.planned_case(state, samples)
+    manifest = package.write_vitis_package(
+        str(destination), state.model, artifact.emission, samples,
+        part=state.part, clock_ns=state.clock_ns,
+        tolerance=state.max_absolute_error,
+        clock_uncertainty_ns=source["explicit_clock_uncertainty_ns"],
+    )
+    hashes = {
+        "cpp_sha256": _file_hash(destination / "model.cpp"),
+        "testbench_sha256": _file_hash(destination / "tb.cpp"),
+        "tcl_sha256": _file_hash(destination / "run_hls.tcl"),
+    }
+    if (hashes["cpp_sha256"] != source["cpp_sha256"]
+            or hashes["testbench_sha256"] != manifest["testbench_sha256"]
+            or manifest["functional_sha256"] != state.functional_sha256
+            or manifest["part"] != state.part
+            or manifest["clock_ns"] != state.clock_ns
+            or manifest["csim_sample_count"] != len(samples)):
+        raise ValueError("Source-only native package differs from the original compiler/task contract")
+    return {"state_sha256": state.state_sha256, **hashes,
+            "evidence": "E1-source-ready-for-vitis", "native_vitis_calls": 0}
+
+
 def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                      calls_per_episode, policy_plans=()):
     """Check actual source compiler, Gym spaces and at least one novel action.
@@ -355,6 +383,8 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
     from ..runtime_contract import verify_local_compiler_package
     from ..infrastructure import hardware_native
     from fpgai_research.toolchains.vitis_hls import package
+    from fpgai_research.validation.host import validate_host
+    from fpgai_research.validation.ranges import FixedFormat, audit_ranges
     binding = verify_local_compiler_package()
     if hardware_native.write_vitis_package is not package.write_vitis_package:
         raise RuntimeError("Hardware native writer is not bound to current compiler source")
@@ -390,6 +420,24 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                 if index == 0:
                     period = 32. if period != 32. else 2.
                 state = env.preview_action((index, period))
+                packages = {}
+                def package_check(candidate):
+                    digest = candidate.state_sha256
+                    if digest not in packages:
+                        packages[digest] = _source_package_preflight(
+                            candidate, env.samples, root / "packages" / task.id / digest)
+                    return packages[digest]
+                package_check(env.initial)
+                package_check(state)
+                # GCC host-float verifies generated source/NumPy agreement
+                # on the first original sample, not ap_fixed or native timing.
+                artifact = compile_state(env.initial)
+                host = validate_host(env.initial.model, artifact.emission, env.samples[0])
+                if host.get("accepted") is not True:
+                    raise ValueError(f"{task.id}: initial generated host-float source fails numerical reference")
+                req = env.initial.requests[0]
+                numeric = audit_ranges(
+                    env.initial.model, env.samples, (FixedFormat(req.precision_bits, req.integer_bits),))
                 policy_checks = []
                 for key, plan in configs.items():
                     agent = create_hardware_method(
@@ -407,6 +455,7 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                                 agent, env, obs, train=False, stochastic_evaluation=True)
                     if tape is not None or agent.updates != 0 or candidate.state_sha256 == info["state_sha256"]:
                         raise RuntimeError("Source preflight unexpectedly trained or selected a no-op")
+                    package_check(candidate)
                     policy_checks.append({
                         "method": key[0], "message_passing": key[2],
                         "trial_history": key[3], "action_index": int(action[0]),
@@ -416,6 +465,9 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                 checks.append({
                     "task_id": task.id, "source_actions": len(allowed),
                     "fresh_policy_proposals": policy_checks,
+                    "source_packages": list(packages.values()),
+                    "initial_host_float_check": host,
+                    "initial_reference_range_formats": numeric["formats"],
                     "initial_state_sha256": info["state_sha256"],
                     "preview_state_sha256": state.state_sha256,
                     "onnx_sha256": task.onnx_sha256,
@@ -990,6 +1042,8 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
     groups = {}
     calls_per_episode = metadata["original_vitis_calls_per_episode"]
     trained = not metadata["evaluation"] and metadata["method"] not in NO_CHECKPOINT_METHODS
+    training_graphs = ({t.id: onnx_structure_sha256(t.onnx) for t in tasks if t.split == "train"}
+                       if trained else None)
     for ordinal, t in enumerate(trials):
         if (type(t.get("episode")) is not int or type(t.get("step")) is not int
                 or (t["episode"], t["step"]) != divmod(ordinal, calls_per_episode)):
@@ -1179,8 +1233,7 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
                     or pm.get("message_passing") != metadata["message_passing"]
                     or pm.get("trial_history") != metadata["trial_history"]
                     or pm.get("task_manifest_provenance") != metadata["task_definitions"]
-                    or pm.get("training_graph_sha256_by_task") != {
-                        t.id: onnx_structure_sha256(t.onnx) for t in tasks if t.split == "train"}
+                    or pm.get("training_graph_sha256_by_task") != training_graphs
                     or pm.get("online_updates") != expected_updates
                     or tm.get("source_revision_sha") != metadata["source_revision_sha"]
                     or tm.get("algorithm") != metadata["method"]

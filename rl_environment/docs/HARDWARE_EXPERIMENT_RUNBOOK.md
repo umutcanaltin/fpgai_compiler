@@ -104,3 +104,7 @@ For extended controls, use a fresh prefix with --extended-controls; the planned 
 ## Fresh-policy and structural-holdout gate (HW-RL-18)
 
 The source gate now exercises all selected methods and GNN ablations on real compiler-derived observations, including heldout source-only graph loading. No optimizer update or native evidence is produced. Checkpoints created by new native campaigns include original training structural fingerprints and replay checks expected optimizer update counts; old campaigns must be audited with their pinned original source.
+
+## Source package and continuation gate (HW-RL-19)
+
+The source acceptance command also needs g++ (host-float verification). It generates temporary original HLS packages for each unique fresh policy proposal and verifies the initial generated host model against the NumPy reference. Temporary source package checks and reference ranges never certify fixed-point CSim or timing. The resume integration test is explicitly CPU-fixture-only; native resume must still be verified by real smoke evidence.

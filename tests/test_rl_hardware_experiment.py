@@ -169,4 +169,9 @@ def test_policy_source_preflight_exercises_real_fresh_policies(tmp_path):
         "actor_critic", "reinforce", "ppo", "random", "local_adaptive",
         "bayes_linear", "untrained_gnn", "gp_ucb", "parzen_local", "elite_mutation"}
     assert all(row["clock_ns"] == 32. for row in proposals)
+    source_task = result["tasks"][0]
+    assert source_task["initial_host_float_check"]["accepted"] is True
+    assert source_task["source_packages"]
+    assert all(p["native_vitis_calls"] == 0 for p in source_task["source_packages"])
+    assert all(len(p["testbench_sha256"]) == 64 for p in source_task["source_packages"])
     assert not (tmp_path / "native").exists()
