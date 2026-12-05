@@ -46,3 +46,22 @@ including a never-trained GNN, classical within-task search and random.
 Do not use the test split to select reward/architecture hyperparameters.
 A full experiment is still HLS-estimated latency only; routed timing and
 board measurements require separate evidence.
+
+## Larger deterministic source benchmark (HW-RL-13)
+
+    python -m examples.make_hw_rl_benchmark_catalog build/hw13_catalog --seed 111 --clock-ns 32
+    fpgai-rl-hardware-experiment --tasks build/hw13_catalog/tasks.json --root build/hw13_full_native --plan-file build/hw13_full_plan.json --profile full
+
+The generated catalog has 100 training, 20 validation and 20 test graph
+structures, balanced between dense and convolutional families. These are
+small synthetic ONNX fixtures, not trained application models; include
+externally sourced trained-model tasks in a separate registered study if
+required. Do not execute full jobs before independent smoke audits, disk
+budget, and source qualification review. The default full plan has
+17,400 native evaluations (9,000 training, 4,200 validation, 4,200 test).
+Optional PPO ablations increase this total.
+
+    fpgai-rl-hardware-report --plan-file build/hw12_smoke_plan.json --output build/hw12_smoke_report
+
+Reports only include independently complete audited jobs; absent/failed
+jobs are explicit. Use a fresh output directory for each report.

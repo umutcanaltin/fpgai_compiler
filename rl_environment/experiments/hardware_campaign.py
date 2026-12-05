@@ -624,6 +624,7 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
             gradient_receipt = agent.finish_episode(complete=True)
         export = None
         optimizer_snapshot = None
+        checkpoint_hashes = None
         if (not plan["evaluation"]
                 and not isinstance(agent, RandomHardwarePolicy)):
             provenance = {
@@ -652,6 +653,12 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
                 source_revision_sha=source_rev,
                 metadata=provenance,
             )
+            checkpoint_hashes = {
+                "policy_manifest_sha256": _file_hash(export / "manifest.json"),
+                "policy_weights_sha256": _file_hash(export / "shared_hardware_gnn.npz"),
+                "training_manifest_sha256": _file_hash(optimizer_snapshot / "manifest.json"),
+                "training_tensors_sha256": _file_hash(optimizer_snapshot / "training_tensors.npz"),
+            }
         _append_jsonl(episode_journal, {
             "schema": "fpgai-research/hardware-rl-episode/v1",
             "episode": i, "task_id": task.id,
@@ -671,6 +678,7 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
                 str(optimizer_snapshot) if optimizer_snapshot else None
             ),
             "automatic_resume_authorized": False,
+            "checkpoint_hashes": checkpoint_hashes,
         })
         print(json.dumps({
             "completed_episode": i + 1, "of": len(schedule),
@@ -905,11 +913,52 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
                     float(x["reward"]) for x in group
                 )) > 1e-10):
             raise ValueError("Original episode reward/censoring summary was altered")
+        trained = not metadata["evaluation"] and metadata["method"] not in NO_CHECKPOINT_METHODS
+        if trained:
+            export = directory / "checkpoints" / f"episode_{i:06d}"
+            training = directory / "training_state" / f"episode_{i:06d}"
+            hashes = {
+                "policy_manifest_sha256": _file_hash(export / "manifest.json"),
+                "policy_weights_sha256": _file_hash(export / "shared_hardware_gnn.npz"),
+                "training_manifest_sha256": _file_hash(training / "manifest.json"),
+                "training_tensors_sha256": _file_hash(training / "training_tensors.npz"),
+            }
+            pm = json.loads((export / "manifest.json").read_text())
+            tm = json.loads((training / "manifest.json").read_text())
+            if (hashes != record.get("checkpoint_hashes")
+                    or pm.get("weights_sha256") != hashes["policy_weights_sha256"]
+                    or tm.get("tensor_file_sha256") != hashes["training_tensors_sha256"]
+                    or pm.get("episode") != i or pm.get("task_id") != record["task_id"]
+                    or pm.get("campaign_source_sha") != metadata["source_revision_sha"]
+                    or pm.get("algorithm") != metadata["method"]
+                    or pm.get("seed") != metadata["seed"]
+                    or pm.get("message_passing") != metadata["message_passing"]
+                    or pm.get("trial_history") != metadata["trial_history"]
+                    or pm.get("task_manifest_provenance") != metadata["task_definitions"]
+                    or tm.get("source_revision_sha") != metadata["source_revision_sha"]
+                    or tm.get("algorithm") != metadata["method"]
+                    or tm.get("updates") != pm.get("online_updates")):
+                raise ValueError("Original episode checkpoint provenance or tensor hashes disagree")
+        elif any(record.get(k) is not None for k in (
+                "checkpoint_hashes", "evaluation_only_checkpoint", "full_optimizer_rng_snapshot")):
+            raise ValueError("Frozen evaluation or classical control contains training checkpoint")
     complete = (
         count == expected and len(episode_records) == metadata["episodes"]
         and len(groups) == metadata["episodes"]
         and (directory / "summary.json").is_file()
     )
+    if complete:
+        summary = json.loads(_regular_file(directory / "summary.json").read_text())
+        expected_summary = {
+            "schema": CAMPAIGN_SCHEMA,
+            "status": "COMPLETE_PENDING_INDEPENDENT_CAMPAIGN_AUDIT",
+            "native_calls": count, "qualified_calls": qualified,
+            "episodes": metadata["episodes"], "method": metadata["method"],
+            "split": metadata["split"], "original_case_root": str(directory.absolute()),
+            "physical_fpga_measurements": False, "native_replay_completed": False,
+        }
+        if summary != expected_summary:
+            raise ValueError("Original campaign summary disagrees with audited evidence")
     if not complete and not allow_incomplete:
         raise ValueError("Native case count does not match preregistered budget")
     return {

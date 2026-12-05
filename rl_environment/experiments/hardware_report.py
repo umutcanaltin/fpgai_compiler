@@ -1,0 +1,108 @@
+"""Export original audited hardware-RL experiment evidence, without Vitis."""
+from __future__ import annotations
+import argparse
+import csv
+import json
+from pathlib import Path
+import sys
+from collections import Counter
+from .hardware_experiment import _rebuild, audit_job
+from .hardware_campaign import _read_jsonl, _regular_file, _write_json_new
+from ..evaluation.hardware_compare import paired_summary
+
+
+def _csv(path, rows):
+    fields = sorted({key for row in rows for key in row})
+    with path.open("x", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        if fields:
+            writer.writeheader()
+            for row in rows:
+                writer.writerow({k: json.dumps(v, sort_keys=True, allow_nan=False)
+                                 if isinstance(v, (dict, list)) else v for k, v in row.items()})
+
+
+def report(saved, output):
+    tasks = _rebuild(saved)
+    output = Path(output).expanduser()
+    if output.exists() or output.is_symlink():
+        raise FileExistsError("Evidence export is create-only")
+    runs, statuses, trial_rows, episode_rows, pair_rows, pairs = {}, [], [], [], [], []
+    for job in saved["jobs"]:
+        ident, root = job["id"], Path(job["root"])
+        if not root.exists():
+            statuses.append({"job": ident, "status": "NOT_RUN"})
+            continue
+        try:
+            verdict = audit_job(job, tasks)
+            meta = json.loads(_regular_file(root / "campaign.json").read_text())
+            episodes = _read_jsonl(root / "episodes.jsonl")
+            trials = _read_jsonl(root / "trials.jsonl")
+            grouped = {}
+            for trial in trials:
+                grouped.setdefault(trial["episode"], []).append(trial)
+            failures = Counter(gate for row in trials
+                               for gate in row["original_audit"]["gate_failures"])
+            runs[ident] = {"metadata": meta, "episodes": episodes,
+                           "trials_by_episode": grouped, "audit": verdict, "root": str(root)}
+            statuses.append({"job": ident, "status": "AUDITED_COMPLETE",
+                             "native_calls": len(trials),
+                             "qualified_calls": sum(bool(t["qualified"]) for t in trials),
+                             "feasible_episode_count": sum(e["best_qualified_latency_ns"] is not None for e in episodes),
+                             "gate_failure_counts": dict(failures)})
+            prefix = {"job": ident, "seed": meta["seed"], "method": meta["method"],
+                      "split": meta["split"]}
+            trial_rows.extend({**t, **prefix} for t in trials)
+            for i, episode in enumerate(episodes):
+                window = episodes[max(0, i-19):i+1]
+                denominator = sum(e["native_calls"] for e in window)
+                episode_rows.append({**episode, **prefix,
+                                     "rolling_20_qualified_fraction": sum(e["qualified_calls"] for e in window)/denominator})
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+            runs.pop(ident, None)
+            statuses.append({"job": ident, "status": "NOT_AUDITED_COMPLETE",
+                             "reason": str(error)})
+    for ident, candidate in runs.items():
+        meta = candidate["metadata"]
+        if meta["split"] == "train" or meta["method"] == "random":
+            continue
+        baseline_id = f"s{meta['seed']}_random_{meta['split']}"
+        if baseline_id not in runs:
+            continue
+        rows, summary = paired_summary(runs[baseline_id], candidate)
+        pair_rows.extend({**row, "baseline_job": baseline_id, "candidate_job": ident,
+                          "seed": meta["seed"], "split": meta["split"]} for row in rows)
+        pairs.append({"baseline_job": baseline_id, "candidate_job": ident, **summary})
+    summary = {"schema": "fpgai-research/hardware-rl-experiment-report/v1",
+               "source_revision_sha": saved["source_revision_sha"],
+               "native_calls_by_reporter": 0,
+               "planned_jobs": len(saved["jobs"]), "audited_jobs": len(runs),
+               "complete_experiment": len(runs) == len(saved["jobs"]),
+               "job_status": statuses, "paired_comparisons": pairs,
+               "physical_fpga_measurements": False,
+               "statistical_superiority_claimed": False}
+    output.mkdir(parents=True, exist_ok=False)
+    _csv(output / "trials.csv", trial_rows)
+    _csv(output / "episodes.csv", episode_rows)
+    _csv(output / "paired_heldout.csv", pair_rows)
+    _write_json_new(output / "summary.json", summary)
+    return summary
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan-file", required=True)
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args(argv)
+    try:
+        saved = json.loads(_regular_file(Path(args.plan_file)).read_text())
+        result = report(saved, args.output)
+        print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+        return 0
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        print(f"Hardware report stopped: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

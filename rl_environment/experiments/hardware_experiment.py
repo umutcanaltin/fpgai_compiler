@@ -142,6 +142,22 @@ def _rebuild(saved):
     return tasks
 
 
+def audit_job(job, tasks):
+    root = Path(job["root"])
+    metadata = json.loads(_regular_file(root / "campaign.json").read_text())
+    for key, value in job["plan"].items():
+        if key in ("source_only_plan", "native_execution_authorized"):
+            continue
+        if key not in metadata or metadata[key] != value:
+            raise ValueError(f"Original job differs from preregistration: {job['id']} / {key}")
+    if metadata.get("stochastic_evaluation") is not job["stochastic_evaluation"]:
+        raise ValueError("Original job evaluation sampling differs from preregistration")
+    receipt = audit_campaign(root=root, tasks=tasks)
+    if receipt["status"] != "AUDITED_COMPLETE":
+        raise ValueError(f"Original job not independently complete: {job['id']}")
+    return receipt
+
+
 def execute_job(saved, ident, authorized_calls):
     tasks = _rebuild(saved)
     by_id = {j["id"]: j for j in saved["jobs"]}
@@ -159,9 +175,7 @@ def execute_job(saved, ident, authorized_calls):
         raise FileNotFoundError("Configured original Vitis executable is unavailable")
     for dependency in job["requires"]:
         predecessor = by_id[dependency]
-        receipt = audit_campaign(root=predecessor["root"], tasks=tasks)
-        if receipt["status"] != "AUDITED_COMPLETE":
-            raise ValueError(f"Original dependency not independently complete: {dependency}")
+        audit_job(predecessor, tasks)
     result = run_campaign(
         tasks=tasks, plan=plan, output_root=job["root"],
         authorized_calls=authorized_calls,
@@ -169,7 +183,7 @@ def execute_job(saved, ident, authorized_calls):
         vitis=saved["options"]["vitis"], timeout=saved["options"]["timeout"],
         stochastic_evaluation=job["stochastic_evaluation"],
     )
-    audit = audit_campaign(root=job["root"], tasks=tasks)
+    audit = audit_job(job, tasks)
     return {"job": ident, "native_summary": result, "independent_audit": audit}
 
 
@@ -206,7 +220,7 @@ def main(argv=None):
                 jobs = {j["id"]: j for j in saved["jobs"]}
                 if args.audit_job not in jobs:
                     raise ValueError("Unknown preregistered job")
-                result = audit_campaign(root=jobs[args.audit_job]["root"], tasks=tasks)
+                result = audit_job(jobs[args.audit_job], tasks)
         else:
             if args.authorize_calls is not None or not args.tasks or not args.root:
                 raise ValueError("Planning requires tasks/root and no native authorization")
