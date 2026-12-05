@@ -230,6 +230,66 @@ def campaign_plan(*, tasks, split, method, episodes, calls_per_episode,
     }
 
 
+def _revalidate_campaign_plan(tasks, plan, *, authorized_calls, checkpoint):
+    """Rebuild the canonical schedule and constraints before execution/replay."""
+    if type(authorized_calls) is not int:
+        raise ValueError("Exact integer native Vitis budget required")
+    canonical = campaign_plan(
+        tasks=tasks, split=plan["split"], method=plan["method"],
+        episodes=plan["episodes"],
+        calls_per_episode=plan["original_vitis_calls_per_episode"],
+        total_authorized_calls=authorized_calls, seed=plan["seed"],
+        evaluation=plan["evaluation"], checkpoint=checkpoint,
+        hidden=plan["hidden"], ppo_epochs=plan["ppo_epochs"] or 3,
+        ppo_clip=plan["ppo_clip"] or .2,
+        message_passing=plan["message_passing"],
+        use_trial_history=plan["trial_history"],
+        network_regime=plan["network_regime"],
+        clock_regime=plan["clock_regime"],
+        reward_mode=plan["reward_mode"],
+        reward_reference_ns=plan["reward_reference_ns"],
+    )
+    for key, value in canonical.items():
+        if key not in ("source_only_plan", "native_execution_authorized"):
+            if key not in plan or plan[key] != value:
+                raise ValueError(f"Noncanonical campaign plan field: {key}")
+    return canonical
+
+
+def _validate_frozen_checkpoint(manifest, *, plan, schedule, source_rev):
+    """Check declared training provenance, including separate task manifests.
+
+    This checks provenance consistency, not a replay of optimizer dynamics.
+    An exact-model holdout is weaker than a structural graph holdout.
+    """
+    if (manifest.get("campaign_source_sha") != source_rev
+            or manifest.get("algorithm") != plan["method"]
+            or manifest.get("trained_on_original_vitis_hls") is not True
+            or type(manifest.get("online_updates")) is not int
+            or manifest["online_updates"] <= 0):
+        raise ValueError("Frozen checkpoint source, algorithm or training provenance mismatch")
+    records = manifest.get("task_manifest_provenance")
+    if not isinstance(records, list) or not records:
+        raise ValueError("Frozen checkpoint lacks original training task provenance")
+    training_hashes = set()
+    for item in records:
+        if not isinstance(item, dict) or item.get("split") not in SPLITS:
+            raise ValueError("Malformed frozen checkpoint task provenance")
+        digest = item.get("onnx_sha256")
+        if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            raise ValueError("Malformed frozen checkpoint ONNX fingerprint")
+        if item["split"] == "train":
+            training_hashes.add(digest)
+    if not training_hashes:
+        raise ValueError("Frozen checkpoint lacks declared training networks")
+    if plan["split"] in ("validation", "test") and any(
+            t.onnx_sha256 in training_hashes for t in schedule):
+        raise ValueError("Frozen checkpoint training ONNX overlaps heldout evaluation")
+    if (plan["clock_regime"] == "search"
+            and manifest.get("clock_regime", "search") != "search"):
+        raise ValueError("Cannot run clock search using a policy trained without the Beta clock head")
+
+
 def _load_task(task: HardwareTask):
     model = load_onnx(str(task.onnx))
     samples = np.load(_regular_file(task.samples), allow_pickle=False)
@@ -355,10 +415,13 @@ def _choose_admitted_action(agent, environment, observation, *,
 def run_campaign(*, tasks, plan: dict, output_root: str | Path,
                  authorized_calls: int, checkpoint: str | None,
                  vitis: str, timeout: int, stochastic_evaluation: bool):
-    if authorized_calls != plan["planned_max_original_vitis_calls"]:
-        raise ValueError("The exact native Vitis authorization is required")
-    if plan["evaluation"] and plan["method"] != "random" and checkpoint is None:
-        raise ValueError("Native heldout evaluation requires a trained, pinned private checkpoint")
+    _revalidate_campaign_plan(
+        tasks, plan, authorized_calls=authorized_calls, checkpoint=checkpoint,
+    )
+    if type(stochastic_evaluation) is not bool:
+        raise ValueError("Explicit Boolean stochastic evaluation mode required")
+    if stochastic_evaluation and not plan["evaluation"]:
+        raise ValueError("Stochastic evaluation flag requires frozen evaluation")
     if type(timeout) is not int or not 1 <= timeout <= 172800:
         raise ValueError("Native Vitis timeout outside allowed range")
     # Explicit provenance; no dirty *tracked* source is allowed. Untracked
@@ -394,22 +457,17 @@ def run_campaign(*, tasks, plan: dict, output_root: str | Path,
         checkpoint_manifest = agent.load_private(
             checkpoint, load_optimizer=False
         )
-        if checkpoint_manifest.get("campaign_source_sha") != source_rev:
-            raise ValueError(
-                "Private evaluation checkpoint belongs to another source revision"
-            )
-        if (plan.get("clock_regime", "search") == "search"
-                and checkpoint_manifest.get("clock_regime", "search") != "search"):
-            raise ValueError(
-                "Cannot run clock search using a policy trained without "
-                "the Beta clock head; use an original search-clock checkpoint"
-            )
+        _validate_frozen_checkpoint(
+            checkpoint_manifest, plan=plan, schedule=schedule, source_rev=source_rev,
+        )
     root.mkdir(parents=True, exist_ok=False)
     metadata = {
         **plan, "source_only_plan": False, "native_execution_authorized": True,
         "source_revision_sha": source_rev, "original_cases_private": True,
         "task_definitions": [task.metadata() for task in tasks],
         "training_checkpoint_resume_supported": False,
+        "stochastic_evaluation": stochastic_evaluation,
+        "frozen_checkpoint_manifest": checkpoint_manifest,
         "checkpoint_training_reward_mode": (
             checkpoint_manifest.get("reward_mode", "best_improvement")
             if checkpoint_manifest is not None else None
@@ -610,7 +668,31 @@ def audit_campaign(*, root: str | Path, tasks, allow_incomplete: bool = False):
     if (metadata["planned_max_original_vitis_calls"] !=
             metadata["episodes"] * metadata["original_vitis_calls_per_episode"]):
         raise ValueError("Original native-call budget was changed")
+    checkpoint = metadata["checkpoint_loaded_for_frozen_evaluation"]
+    _revalidate_campaign_plan(
+        tasks, metadata,
+        authorized_calls=metadata["planned_max_original_vitis_calls"],
+        checkpoint=checkpoint,
+    )
+    if type(metadata.get("stochastic_evaluation")) is not bool:
+        raise ValueError("Campaign lacks original evaluation sampling mode")
+    if metadata["stochastic_evaluation"] and not metadata["evaluation"]:
+        raise ValueError("Invalid campaign evaluation sampling mode")
     task_index = {t.id: t for t in tasks}
+    if checkpoint is not None:
+        directory_checkpoint = Path(checkpoint)
+        manifest = json.loads(_regular_file(directory_checkpoint / "manifest.json").read_text())
+        if (manifest != metadata.get("frozen_checkpoint_manifest")
+                or _file_hash(directory_checkpoint / "shared_hardware_gnn.npz")
+                != manifest.get("weights_sha256")):
+            raise ValueError("Original frozen checkpoint manifest or weights changed")
+        _validate_frozen_checkpoint(
+            manifest, plan=metadata,
+            schedule=tuple(task_index[k] for k in metadata["schedule"]),
+            source_rev=metadata["source_revision_sha"],
+        )
+    elif metadata.get("frozen_checkpoint_manifest") is not None:
+        raise ValueError("Unexpected frozen checkpoint provenance")
     validated_regime = validate_experiment_regimes(
         tuple(task_index[k] for k in metadata["schedule"]),
         network_regime=metadata.get("network_regime", "auto"),

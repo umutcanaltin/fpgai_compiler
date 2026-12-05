@@ -287,3 +287,56 @@ def test_hw09_heldout_training_is_refused_before_any_native_case(tmp_path):
         "--execute-native", "--max-total-vitis-calls", "1",
     ]) == 2
     assert not root.exists()
+
+
+def test_hw10_rejects_noncanonical_schedule_before_native(tmp_path, monkeypatch):
+    tasks = campaign.read_tasks(_manifest(tmp_path))
+    plan = campaign.campaign_plan(
+        tasks=tasks, split="train", method="random", episodes=2,
+        calls_per_episode=1, total_authorized_calls=2, seed=101,
+        evaluation=False, checkpoint=None, hidden=32, ppo_epochs=3, ppo_clip=.2,
+    )
+    plan["schedule"] = ["forged_task", tasks[0].id]
+    monkeypatch.setattr(campaign, "_environment",
+                        lambda *a, **k: pytest.fail("Preflight must not start"))
+    root = tmp_path / "never-created"
+    with pytest.raises(ValueError, match="Noncanonical campaign plan field: schedule"):
+        campaign.run_campaign(
+            tasks=tasks, plan=plan, output_root=root, authorized_calls=2,
+            checkpoint=None, vitis="DO_NOT_CALL_VITIS", timeout=1,
+            stochastic_evaluation=False,
+        )
+    assert not root.exists()
+
+
+def test_hw10_frozen_checkpoint_checks_separate_manifest_holdout(tmp_path):
+    from dataclasses import replace
+
+    original = campaign.read_tasks(_manifest(tmp_path))[0]
+    heldout = replace(original, id="renamed_heldout", split="test")
+    manifest = {
+        "campaign_source_sha": "a" * 40, "algorithm": "ppo",
+        "trained_on_original_vitis_hls": True, "online_updates": 1,
+        "task_manifest_provenance": [original.metadata()],
+        "clock_regime": "search",
+    }
+    plan = {"method": "ppo", "split": "test", "clock_regime": "search"}
+    with pytest.raises(ValueError, match="overlaps heldout"):
+        campaign._validate_frozen_checkpoint(
+            manifest, plan=plan, schedule=(heldout,), source_rev="a" * 40,
+        )
+    distinct = replace(heldout, onnx_sha256="b" * 64)
+    campaign._validate_frozen_checkpoint(
+        manifest, plan=plan, schedule=(distinct,), source_rev="a" * 40,
+    )
+    for change in (
+        {"algorithm": "reinforce"}, {"online_updates": 0},
+        {"task_manifest_provenance": []},
+        {"campaign_source_sha": "c" * 40},
+        {"clock_regime": "fixed"},
+    ):
+        with pytest.raises(ValueError):
+            campaign._validate_frozen_checkpoint(
+                {**manifest, **change}, plan=plan,
+                schedule=(distinct,), source_rev="a" * 40,
+            )

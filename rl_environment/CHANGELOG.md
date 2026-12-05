@@ -1,3 +1,10 @@
+## 2026-12-05 — HW-RL-10 campaign provenance hardening (source only)
+
+- Rebuild canonical campaign schedule, budget, split and regime/reward fields before native setup and independent replay; reject modified plans.
+- Frozen learned evaluation requires a source-matched, algorithm-matched checkpoint declaring actual online updates and original training-task fingerprints. Reject exact ONNX overlap with heldout tasks even if the manifests are separate or task IDs differ. This is conservative declared-cohort checking, not proof of structural independence or optimizer replay; retain the suite's stronger structural split policy.
+- Record the original checkpoint manifest and stochastic evaluation mode; independent audit requires the original checkpoint manifest and weight hash. Preserve checkpoint directories and audit from the original working directory (or use absolute checkpoint paths).
+- Existing source-pinned studies remain unchanged. CPU tests and original native acceptance are pending; no Vitis calls were made by this patch.
+
 ## 2026-11-05 — HW-RL-09 reusable scenario suite and reward ablation (source not yet native-validated)
 
 - Added opt-in \`dense_latency\` native HLS reward that scores **each qualified trial**; preserved the original \`best_improvement\` default and original −0.05 for audited infeasibility. Both require source- and report-attested original HLS cycles/clock/CSim/resource/timing evidence; no proxy latency allowed.
