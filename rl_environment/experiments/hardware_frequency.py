@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from .hardware_campaign import _regular_file, _write_json_new, source_preflight
 from .hardware_experiment import build_plan, _rebuild, _compatible_smoke_plan, experiment_status
 from .hardware_followup import _audited_full
-from .hardware_report import _csv
+from .hardware_report import _csv, _treatment, _vendor_seconds
 from ..reward import FREQUENCY_REFERENCE_NS
 from ..evaluation.hardware_frequency import frequency_contract, paired_frequency_rows, summarize_frequency
 from ..evaluation.hardware_statistics import PRIMARY_CONTRASTS
@@ -114,7 +114,8 @@ def report(root,output):
     tasks=frequency["registered_analysis"]["primary_test_task_ids"]
     calls=next(j["plan"]["original_vitis_calls_per_episode"] for j in frequency["jobs"] if j["plan"]["split"]=="test")
     rows=[]
-    contrasts=(*PRIMARY_CONTRASTS,("latency_ppo","frequency_ppo"))
+    labels=sorted({_treatment(j) for j in frequency["jobs"] if j["plan"]["split"]=="test"})
+    contrasts=tuple((label,"ppo") for label in labels if label!="ppo")+(("latency_ppo","frequency_ppo"),)
     for seed in seeds:
         for baseline,candidate in contrasts:
             aid=f"s{seed}_{'ppo' if baseline=='latency_ppo' else baseline}_test"
@@ -128,9 +129,35 @@ def report(root,output):
     for baseline,candidate in contrasts:
         for budget in range(1,calls+1):
             pairs=[r for r in rows if (r["baseline"],r["candidate"],r["budget"])==(baseline,candidate,budget)]
-            stats=summarize_frequency(pairs,seeds=seeds,tasks=tasks,intervals=budget==calls and baseline!="latency_ppo")
+            stats=summarize_frequency(pairs,seeds=seeds,tasks=tasks,intervals=budget==calls and (baseline,candidate) in PRIMARY_CONTRASTS)
             if stats is None:raise ValueError("Incomplete registered frequency cohort")
             summaries.append({"baseline":baseline,"candidate":candidate,"budget":budget,**stats})
+    # Validation learning curves use identical frozen checkpoint milestones,
+    # never choose the final test checkpoint from these observations.
+    val_tasks=[t["id"] for t in frequency["task_definitions"] if t["split"]=="validation"]
+    train_count=sum(t["split"]=="train" for t in frequency["task_definitions"])
+    learning=[]
+    for count in frequency["registered_learning_curve"]["checkpoint_episodes"]:
+        label="untrained_gnn" if count==0 else "ppo" if count==train_count else f"ppo_checkpoint_{count:04d}"
+        pairs=[]
+        for seed in seeds:
+            aa=fjobs[f"s{seed}_untrained_gnn_validation"]
+            bb=fjobs[f"s{seed}_{label}_validation"]
+            pairs.extend(x for x in paired_frequency_rows(
+                {t:[r for r in aa if r["task_id"]==t] for t in val_tasks},
+                {t:[r for r in bb if r["task_id"]==t] for t in val_tasks},
+                seed=seed,split="validation",baseline="untrained_gnn",candidate=label,calls=calls) if x["budget"]==calls)
+        stats=summarize_frequency(pairs,seeds=seeds,tasks=val_tasks)
+        if stats is None:raise ValueError("Incomplete frequency learning curve")
+        learning.append({"checkpoint_completed_training_episodes":count,
+                         "training_calls_per_seed":count*calls,
+                         "checkpoint_selection_permitted":False,**stats})
+    costs=[]
+    for job in frequency["jobs"]:
+        native=fjobs[job["id"]]
+        costs.append({"job":job["id"],"seed":job["plan"]["seed"],"treatment":_treatment(job),
+                      "split":job["plan"]["split"],"original_hls_calls":len(native),
+                      "recorded_vendor_seconds":_vendor_seconds(native)})
     output=Path(output).expanduser().absolute()
     if output.exists() or output.is_symlink():raise FileExistsError("Frequency evidence output create-only")
     output.parent.mkdir(parents=True,exist_ok=True)
@@ -138,9 +165,13 @@ def report(root,output):
         stage=Path(tmp)/"report";stage.mkdir()
         _csv(stage/"paired_frequency_budget_trials.csv",rows)
         _csv(stage/"frequency_budget_summary.csv",summaries)
+        _csv(stage/"frequency_validation_learning_curve.csv",learning)
+        _csv(stage/"frequency_native_costs_by_job.csv",costs)
         result={"schema":SCHEMA,"frequency_registration_sha256":_hash(Path(root)/"frequency.json"),
                 "frequency_contract":frequency_contract(),"both_full_studies_audited":True,
                 "final_budget":calls,"final_endpoints":[r for r in summaries if r["budget"]==calls],
+                "primary_endpoints":[r for r in summaries if r["budget"]==calls and (r["baseline"],r["candidate"]) in PRIMARY_CONTRASTS],
+                "validation_learning_curve":learning,"frequency_training_cost_separate":True,
                 "native_calls_by_report":0,"physical_fmax_measured":False,"statistical_superiority_claimed":False}
         _write_json_new(stage/"summary.json",result)
         if output.exists() or output.is_symlink():raise FileExistsError("Frequency report appeared")

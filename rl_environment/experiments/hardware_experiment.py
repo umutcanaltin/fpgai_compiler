@@ -581,7 +581,7 @@ def main(argv=None):
     parser.add_argument("--profile", choices=("smoke", "full"), default="smoke")
     parser.add_argument("--seed", action="append", type=int)
     parser.add_argument("--clock-regime", choices=("fixed", "search", "task_fixed"), default="fixed")
-    parser.add_argument("--reward-mode", choices=("best_improvement", "dense_latency"), default="dense_latency")
+    parser.add_argument("--reward-mode", choices=("best_improvement", "dense_latency", "dense_frequency"), default="dense_latency")
     parser.add_argument("--reward-reference-ns", type=float, default=10000.)
     parser.add_argument("--ablations", action="store_true")
     parser.add_argument("--contract-ablation", action="store_true",

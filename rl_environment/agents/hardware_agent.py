@@ -588,7 +588,7 @@ def main(argv=None) -> int:
     parser.add_argument("--initial-clock-ns", type=float, default=14.)
     parser.add_argument("--fixed-clock", action="store_true",
                         help="Optimize architecture only at the fixed initial clock")
-    parser.add_argument("--reward-mode", choices=("best_improvement", "dense_latency"),
+    parser.add_argument("--reward-mode", choices=("best_improvement", "dense_latency", "dense_frequency"),
                         default="best_improvement")
     parser.add_argument("--reward-reference-ns", type=float, default=10000.)
     parser.add_argument("--max-parallel-units", type=int, default=8)

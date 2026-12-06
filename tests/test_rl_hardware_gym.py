@@ -379,7 +379,7 @@ def test_hw03_source_preview_is_pure_and_rejects_visited_candidates(env_task):
     assert not env_task[2].exists()
 
 
-@pytest.mark.parametrize("reward_mode", ["best_improvement", "dense_latency"])
+@pytest.mark.parametrize("reward_mode", ["best_improvement", "dense_latency", "dense_frequency"])
 def test_hw09_reward_profiles_use_each_original_audited_step_not_a_surrogate(
         env_task, monkeypatch, reward_mode):
     """Synthetic CPU fixture checks reward plumbing; this is NOT Vitis evidence."""
@@ -388,7 +388,7 @@ def test_hw09_reward_profiles_use_each_original_audited_step_not_a_surrogate(
         model, samples, root, part=PART, resource_caps=CAPS,
         max_absolute_error=.1, initial_clock_ns=14.,
         max_vitis_calls=2, execute_native=True,
-        reward_mode=reward_mode, reward_reference_ns=10000.,
+        reward_mode=reward_mode, reward_reference_ns=10. if reward_mode=="dense_frequency" else 10000.,
     )
     audit_calls = []
 
@@ -425,6 +425,8 @@ def test_hw09_reward_profiles_use_each_original_audited_step_not_a_surrogate(
     assert truncated is True
     if reward_mode == "best_improvement":
         assert feasible_reward == -.005
+    elif reward_mode=="dense_frequency":
+        assert feasible_reward == 10. / (10. + 15.) - .005
     else:
         assert feasible_reward == 10000. / (10000. + expected_ns) - .005
     assert [kind for kind, _ in audit_calls] == [
@@ -454,3 +456,12 @@ def test_fixed_clock_observation_masks_known_visited_designs(env_task):
     assert env.calls==0 and not root.exists()
     with pytest.raises(ValueError,match="masked"):
         env.preview_action((index,14.))
+
+
+def test_frequency_objective_requires_a_learnable_clock(env_task):
+    model,samples,root=env_task
+    with pytest.raises(ValueError,match="learnable clock"):
+        GymHardwareNativeEnv(model,samples,root,part=PART,resource_caps=CAPS,
+            max_absolute_error=.1,initial_clock_ns=14.,fixed_clock_ns=14.,
+            reward_mode="dense_frequency",reward_reference_ns=10.,execute_native=False)
+    assert not root.exists()

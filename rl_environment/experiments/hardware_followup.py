@@ -149,7 +149,7 @@ def _load(saved,root):
 def _reference_environment(task,saved,root):
     return _environment(task,root=root/"source_only_reference",calls_per_episode=1,native=False,
         vitis=saved["options"]["vitis"],timeout=saved["options"]["timeout"],
-        clock_regime="fixed",reward_mode=saved["options"]["reward_mode"],
+        clock_regime="fixed",reward_mode="best_improvement",
         reward_reference_ns=saved["options"]["reward_reference_ns"])
 
 

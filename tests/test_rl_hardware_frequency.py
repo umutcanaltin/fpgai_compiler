@@ -20,7 +20,7 @@ def test_paired_frequency_win_and_inverse_period_ratio():
     rows=paired_frequency_rows(a,b,seed=1,split="test",baseline="random",candidate="ppo",calls=1)
     result=summarize_frequency(rows,seeds=[1],tasks=["a"])
     assert result["candidate_win_score"]==1
-    assert result["conditional_geometric_candidate_over_baseline_frequency_ratio"]==2
+    assert result["conditional_geometric_candidate_over_baseline_frequency_ratio"]==pytest.approx(2.)
     assert rows[0]["candidate_best_frequency_mhz"]==200.
     assert summarize_frequency(rows,seeds=[1,2],tasks=["a"]) is None
     with pytest.raises(ValueError):period_trials([trial(1,2.,None)])
