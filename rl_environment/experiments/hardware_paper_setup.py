@@ -33,7 +33,7 @@ def _hash(path):
 def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
           catalog_seed=111, vitis="vitis_hls", timeout=7200,
           mlp_directory=None, cnn_directory=None, samples_per_task=8,
-          transfer_target=None, external_hls4ml=False, comprehensive=False):
+          transfer_target=None, external_hls4ml=False, comprehensive=False, frequency=False):
     from examples.make_hw_rl_benchmark_catalog import make_catalog
     from examples.make_hw_rl_scenario_demo import make_demo_catalog
     from examples.append_hw_rl_trained_mnist import append_mnist
@@ -45,6 +45,9 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
         raise ValueError("At least three independent registered seeds required")
     if bool(mlp_directory) != bool(cnn_directory):
         raise ValueError("Provide both original private MNIST directories or neither")
+    if type(frequency) is not bool:raise ValueError("Explicit Boolean frequency study flag required")
+    frequency=frequency or comprehensive
+    if frequency and "search" not in clock_regimes:raise ValueError("Frequency study requires search clock regime")
     validate_comprehensive(enabled=comprehensive, regimes=clock_regimes, seeds=seeds,
                            trained=bool(mlp_directory and cnn_directory),
                            transfer_target=transfer_target, external=external_hls4ml)
@@ -103,6 +106,11 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
             if check["native_vitis_calls"] != 0 or Path(plan["root"]).exists():
                 raise RuntimeError("Unexpected native allocation during preparation")
         supplemental = {}
+        if frequency and regime=="search":
+            from .hardware_frequency import prepare as prepare_frequency, BUDGET_KEYS
+            f=prepare_frequency(full_file,study/"frequency")
+            supplemental["frequency"]={"manifest_sha256":_hash(study/"frequency"/"frequency.json"),
+                **{k:f[k] for k in BUDGET_KEYS}}
         if transfer_target is not None:
             from .hardware_device_transfer import prepare as prepare_transfer
             transfer = prepare_transfer(full_file, study/"device_transfer", transfer_target)
@@ -197,6 +205,16 @@ def readiness(root):
         _compatible_smoke_plan(plans["full"],_rebuild(plans["full"]))
         supplements=reg["supplemental_studies"]
         supplemental_status={}
+        if "frequency" in supplements:
+            from .hardware_frequency import load as load_frequency, BUDGET_KEYS
+            folder=study/"frequency"
+            if _hash(folder/"frequency.json")!=supplements["frequency"]["manifest_sha256"]:
+                raise ValueError("Original frequency registration changed")
+            f,_,fplans=load_frequency(folder)
+            if any(f[k]!=supplements["frequency"][k] for k in BUDGET_KEYS):
+                raise ValueError("Original frequency budgets changed")
+            supplemental_status["frequency"]={"smoke_status":experiment_status(fplans["smoke"]),
+                "full_status":experiment_status(fplans["full"]),"frequency_contract":f["frequency_contract"]}
         if "device_transfer" in supplements:
             from .hardware_device_transfer import load as load_transfer
             folder=study/"device_transfer"
@@ -267,11 +285,12 @@ def main(argv=None):
     p.add_argument("--samples-per-task",type=int,default=8)
     p.add_argument("--transfer-target-json")
     p.add_argument("--external-hls4ml",action="store_true")
-    p.add_argument("--comprehensive",action="store_true",help="Require both clock regimes, five seeds, original trained models, explicit transfer target and external grid")
+    p.add_argument("--comprehensive",action="store_true",help="Require both clock regimes, five seeds, original trained models, explicit transfer target, external grid and frequency study")
+    p.add_argument("--frequency",action="store_true",help="Register a separate maximum-clock training and heldout study; implied by comprehensive")
     a=p.parse_args(argv)
     try:
         if a.status:
-            if a.seed or a.clock_regime or a.mlp_directory or a.cnn_directory or a.transfer_target_json or a.external_hls4ml or a.comprehensive:
+            if a.seed or a.clock_regime or a.mlp_directory or a.cnn_directory or a.transfer_target_json or a.external_hls4ml or a.comprehensive or a.frequency:
                 raise ValueError("Existing setup status uses pinned inputs")
             result=readiness(a.root)
             print(json.dumps(result,indent=2,sort_keys=True,allow_nan=False))
@@ -282,7 +301,7 @@ def main(argv=None):
                      mlp_directory=a.mlp_directory,cnn_directory=a.cnn_directory,
                      samples_per_task=a.samples_per_task,
                      transfer_target=json.loads(_regular_file(Path(a.transfer_target_json)).read_text()) if a.transfer_target_json else None,
-                     external_hls4ml=a.external_hls4ml,comprehensive=a.comprehensive)
+                     external_hls4ml=a.external_hls4ml,comprehensive=a.comprehensive,frequency=a.frequency)
         print(json.dumps(result,indent=2,sort_keys=True,allow_nan=False))
         return 0
     except (ValueError,TypeError,KeyError,OSError,RuntimeError,ImportError) as exc:

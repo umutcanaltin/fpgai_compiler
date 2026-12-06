@@ -24,9 +24,11 @@ def coverage(registrations, *, trained, comprehensive):
     counts={"main_smoke_hls":0,"main_full_hls":0,"reference_hls":0,
             "transfer_smoke_hls":0,"transfer_test_hls":0,
             "external_registered_max_hls":0,"external_source_ready_hls":0,
-            "physical_vivado_max":0}
+            "physical_vivado_max":0,"frequency_smoke_hls":0,"frequency_full_hls":0,
+            "frequency_reference_hls":0,"frequency_vivado_max":0}
     transfer_regimes=[]
     external_regimes=[]
+    frequency_regimes=[]
     blockers=[]
     for row in registrations:
         for field,key in (("smoke_calls","main_smoke_hls"),("full_calls","main_full_hls"),
@@ -44,6 +46,13 @@ def coverage(registrations, *, trained, comprehensive):
                 value=transfer[field]
                 if type(value) is not int or value<0:raise ValueError("Invalid transfer budget")
                 counts[key]+=value
+        if "frequency" in supplements:
+            frequency_regimes.append(regime)
+            for field,key in (("frequency_smoke_calls","frequency_smoke_hls"),("frequency_full_calls","frequency_full_hls"),
+                              ("frequency_reference_hls_calls","frequency_reference_hls"),("frequency_max_vivado_calls","frequency_vivado_max")):
+                value=supplements["frequency"][field]
+                if type(value) is not int or value<0:raise ValueError("Invalid frequency budget")
+                counts[key]+=value
         if "external_hls4ml" in supplements:
             external_regimes.append(regime)
             external=supplements["external_hls4ml"]
@@ -59,17 +68,20 @@ def coverage(registrations, *, trained, comprehensive):
     both={r["clock_regime"] for r in registrations}=={"fixed","search"}
     all_transfer=set(transfer_regimes)=={"fixed","search"}
     fixed_external=external_regimes==["fixed"]
-    all_registered=bool(both and trained and all_transfer and fixed_external)
+    frequency_registered=frequency_regimes==["search"]
+    all_registered=bool(both and trained and all_transfer and fixed_external and frequency_registered)
     if comprehensive and not all_registered:
         raise ValueError("Comprehensive setup omitted a required study")
     maximum=sum(counts[k] for k in ("main_smoke_hls","main_full_hls","reference_hls",
-                                    "transfer_smoke_hls","transfer_test_hls","external_registered_max_hls"))
+                                    "transfer_smoke_hls","transfer_test_hls","external_registered_max_hls",
+                                    "frequency_smoke_hls","frequency_full_hls","frequency_reference_hls"))
     return {"comprehensive_requested":comprehensive,"all_comprehensive_studies_registered":all_registered,
             "both_clock_regimes":both,"trained_application_models_registered":bool(trained),
             "device_transfer_regimes":sorted(transfer_regimes),"external_grid_regimes":external_regimes,
+            "frequency_study_registered":frequency_registered,
             "budgets":counts,"maximum_registered_hls_calls":maximum,
             "external_source_ready_budget_upper_bound":maximum-counts["external_registered_max_hls"]+counts["external_source_ready_hls"],
-            "separate_max_vivado_calls":counts["physical_vivado_max"],
+            "separate_max_vivado_calls":counts["physical_vivado_max"]+counts["frequency_vivado_max"],
             "source_coverage_blockers":blockers,
             "comprehensive_source_registration_without_known_coverage_blockers":all_registered and not blockers,
             "native_qualification_proven":False,"training_authorized":False}

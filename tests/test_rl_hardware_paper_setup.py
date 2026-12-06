@@ -41,3 +41,29 @@ def test_setup_refuses_partial_application_intake(tmp_path):
     with pytest.raises(ValueError,match="both original"):
         setup.setup(tmp_path/"study",mlp_directory="only_mlp")
     assert not (tmp_path/"study").exists()
+
+
+def test_frequency_setup_reuses_exact_original_cohort_and_budget(tmp_path,monkeypatch):
+    from rl_environment.experiments import hardware_frequency as frequency
+    monkeypatch.setattr(setup,"_source_revision",lambda:"a"*40)
+    monkeypatch.setattr(experiment,"_source_revision",lambda:"a"*40)
+    monkeypatch.setattr(setup,"_runtime_identity",lambda:{"fixture":True})
+    monkeypatch.setattr(setup.shutil,"which",lambda _: "/fixture/g++")
+    def preflight(tasks,**kw):
+        n=kw["calls_per_episode"]
+        return {"status":"SOURCE_PREFLIGHT_PASSED_NOT_NATIVE_QUALIFIED","native_vitis_calls":0,
+                "tasks":[{"task_id":t.id,"initial_state_sha256":"initial",
+                "source_only_novel_walk":{"steps":n,"initial_state_sha256":"initial",
+                    "native_vitis_calls":0,"policy_updates":0,
+                    "states":[{"state_sha256":str(i)} for i in range(n)]}} for t in tasks]}
+    monkeypatch.setattr(setup,"source_preflight",preflight)
+    monkeypatch.setattr(frequency,"source_preflight",preflight)
+    monkeypatch.setattr(experiment,"run_campaign",lambda **kw:pytest.fail("native forbidden"))
+    result=setup.setup(tmp_path/"study",seeds=[111,222,333],frequency=True)
+    saved,source,plans=frequency.load(tmp_path/"study"/"search"/"frequency")
+    assert plans["full"]["task_definitions"]==source["task_definitions"]
+    assert plans["full"]["options"]["reward_mode"]=="dense_frequency"
+    assert saved["frequency_full_calls"]==source["total_native_call_budget"]
+    assert result["protocol_coverage"]["frequency_study_registered"]
+    assert not (tmp_path/"study"/"search"/"frequency"/"full_native").exists()
+    assert setup.readiness(tmp_path/"study")["protocol_coverage"]["frequency_study_registered"]
