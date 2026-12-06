@@ -256,6 +256,8 @@ def campaign_plan(*, tasks, split, method, episodes, calls_per_episode,
     reward = hardware_reward_contract(
         mode=reward_mode, reference_ns=reward_reference_ns,
     )
+    if reward_mode == "dense_frequency" and clock_regime != "search":
+        raise ValueError("Frequency optimization requires learned-clock search regime")
     return {
         **regime,
         **reward,
@@ -354,6 +356,10 @@ def _validate_frozen_checkpoint(manifest, *, plan, schedule, source_rev):
     if (plan["clock_regime"] == "search"
             and manifest.get("clock_regime", "search") != "search"):
         raise ValueError("Cannot run clock search using a policy trained without the Beta clock head")
+    if (plan["reward_mode"] == "dense_frequency" or manifest.get("reward_mode") == "dense_frequency") and (
+            manifest.get("reward_mode") != plan["reward_mode"]
+            or manifest.get("reward_reference_ns") != plan["reward_reference_ns"]):
+        raise ValueError("Frequency evaluation requires matched original objective checkpoint")
 
 
 def _load_task(task: HardwareTask):
@@ -1273,6 +1279,7 @@ def _audit_campaign_impl(*, root: str | Path, tasks, allow_incomplete: bool = Fa
                 previous_best_ns=prior_best, updated_best_ns=best,
                 qualified=independent["qualified"],
                 evaluated_latency_ns=independent["hls_estimated_latency_ns"],
+                evaluated_clock_ns=independent["requested_clock_ns"],
             )
             if (abs(float(trial["reward"]) - float(expected_reward)) > 1e-10
                     or trial["best_qualified_latency_ns"] != best):

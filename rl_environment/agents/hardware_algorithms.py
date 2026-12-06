@@ -16,6 +16,7 @@ import numpy as np
 
 from ..clock_actions import normalize_clock_period_ns
 from .hardware_bottleneck import bottleneck_scores
+from ..reward import hardware_objective_period_or_latency
 from .hardware_agent import (
     HardwareActionTape, HardwareGraphTrainer, verify_original_hardware_step,
     _require_torch, torch, Categorical, Beta,
@@ -298,14 +299,16 @@ class AdaptiveHardwareSearch(RandomHardwarePolicy):
         self._pending = None
 
     @staticmethod
-    def _utility(qualified, latency):
+    def _utility(qualified, latency, *, reference_ns=10000.):
         if not qualified:
             if latency is not None:
                 raise ValueError("Unqualified design cannot have qualified latency")
             return 0.
         if type(latency) not in (int, float) or not isfinite(latency) or latency <= 0:
             raise ValueError("Qualified native latency must be positive and finite")
-        return 1. + 10000. / (10000. + latency)
+        if type(reference_ns) not in (int,float) or not isfinite(reference_ns) or reference_ns<=0:
+            raise ValueError("Positive acquisition reference required")
+        return 1. + reference_ns / (reference_ns + latency)
 
     @staticmethod
     def _features(observation, index, clock):
@@ -434,8 +437,11 @@ class AdaptiveHardwareSearch(RandomHardwarePolicy):
             raise ValueError("Adaptive search original clock mismatch")
         qualified = verify_original_hardware_step(
             SimpleNamespace(source_action_index=action[0]), reward, info=info, env=env)
-        latency = info["original_vitis_audit"]["hls_estimated_latency_ns"]
-        utility = self._utility(qualified, latency)
+        audit = info["original_vitis_audit"]
+        mode = getattr(env, "reward_mode", "best_improvement")
+        latency = hardware_objective_period_or_latency(mode, qualified=qualified,
+            evaluated_latency_ns=audit["hls_estimated_latency_ns"], evaluated_clock_ns=audit.get("requested_clock_ns"))
+        utility = self._utility(qualified, latency, reference_ns=env.reward_reference_ns if mode=="dense_frequency" else 10000.)
         _, x, field = self._pending
         if self.method == "bayes_linear":
             if self._mean is None:

@@ -1,7 +1,8 @@
-"""Single latency-only HLS reward: no area, power, energy or Pareto score."""
+"""Original audited HLS latency rewards and separate opt-in frequency objective."""
 from math import isfinite, log
 
-HARDWARE_REWARD_MODES = ("best_improvement", "dense_latency")
+HARDWARE_REWARD_MODES = ("best_improvement", "dense_latency", "dense_frequency")
+FREQUENCY_REFERENCE_NS = 10.0
 DEFAULT_HARDWARE_REFERENCE_NS = 10000.0
 
 
@@ -11,18 +12,20 @@ def hardware_reward_contract(*, mode="best_improvement", reference_ns=10000.0) -
         raise ValueError("Unknown original-HLS hardware reward mode")
     if (type(reference_ns) not in (int, float)
             or not isfinite(reference_ns) or reference_ns <= 0):
-        raise ValueError("Reward latency reference must be positive and finite")
+        raise ValueError("Reward reference must be positive and finite")
     return {"reward_mode": mode, "reward_reference_ns": float(reference_ns)}
 
 
 def hardware_trial_reward(*, mode, previous_best_ns, updated_best_ns,
                           qualified, evaluated_latency_ns,
-                          reference_ns=DEFAULT_HARDWARE_REFERENCE_NS) -> float:
+                          reference_ns=DEFAULT_HARDWARE_REFERENCE_NS,
+                          evaluated_clock_ns=None) -> float:
     """Reward one independently audited original Vitis HLS result.
 
-    Legacy best-improvement behavior is unchanged. Dense mode rewards each
-    qualified actual HLS-estimated latency (not a proxy prediction). Both
-    modes give -0.05 for independently audited HLS infeasibility.
+    Legacy best-improvement and dense latency behavior are unchanged.
+    Separate dense_frequency uses the shortest qualified requested period,
+    never the estimated critical-path period alone or routed Fmax.
+    All modes give -0.05 for independently audited HLS infeasibility.
     Caller verifies original native-case evidence before this function.
     """
     contract = hardware_reward_contract(mode=mode, reference_ns=reference_ns)
@@ -39,10 +42,29 @@ def hardware_trial_reward(*, mode, previous_best_ns, updated_best_ns,
         return latency_only_reward(
             previous_best_ns, updated_best_ns, qualified=True,
         )
-    return float(
-        contract["reward_reference_ns"] /
-        (contract["reward_reference_ns"] + float(evaluated_latency_ns)) - .005
-    )
+    objective = hardware_objective_period_or_latency(mode, qualified=True,
+        evaluated_latency_ns=evaluated_latency_ns, evaluated_clock_ns=evaluated_clock_ns)
+    return float(contract["reward_reference_ns"] /
+                 (contract["reward_reference_ns"] + objective) - .005)
+
+
+def hardware_objective_period_or_latency(mode, *, qualified, evaluated_latency_ns, evaluated_clock_ns=None):
+    """Minimization quantity from an already independently qualified trial."""
+    if mode not in HARDWARE_REWARD_MODES or type(qualified) is not bool:
+        raise ValueError("Invalid original HLS objective or qualification")
+    if not qualified:
+        if evaluated_latency_ns is not None:
+            raise ValueError("Infeasible original HLS design has no qualified latency")
+        return None
+    if (type(evaluated_latency_ns) not in (int,float) or not isfinite(evaluated_latency_ns)
+        or evaluated_latency_ns <= 0):
+        raise ValueError("Qualified objective requires actual positive original HLS latency")
+    if mode != "dense_frequency":
+        return float(evaluated_latency_ns)
+    from .clock_actions import normalize_clock_period_ns
+    if type(evaluated_clock_ns) not in (int,float) or normalize_clock_period_ns(evaluated_clock_ns, decimals=2)!=evaluated_clock_ns:
+        raise ValueError("Frequency objective requires original canonical requested HLS clock")
+    return float(evaluated_clock_ns)
 
 
 

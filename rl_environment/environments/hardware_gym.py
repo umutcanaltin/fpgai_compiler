@@ -187,6 +187,8 @@ class GymHardwareNativeEnv(gym.Env if gym is not None else object):
         reward_contract = hardware_reward_contract(
             mode=reward_mode, reference_ns=reward_reference_ns,
         )
+        if reward_contract["reward_mode"] == "dense_frequency" and self.fixed_clock_ns is not None:
+            raise ValueError("Frequency optimization requires learnable clock actions")
         self.reward_mode = reward_contract["reward_mode"]
         self.reward_reference_ns = reward_contract["reward_reference_ns"]
         if gym is None:
@@ -511,6 +513,7 @@ class GymHardwareNativeEnv(gym.Env if gym is not None else object):
             updated_best_ns=self.best_latency_ns, qualified=qualified,
             evaluated_latency_ns=audit["hls_estimated_latency_ns"],
             reference_ns=self.reward_reference_ns,
+            evaluated_clock_ns=audit["requested_clock_ns"],
         )
         self.current = state
         self.last_audit = audit

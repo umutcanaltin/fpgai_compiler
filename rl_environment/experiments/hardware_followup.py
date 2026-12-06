@@ -67,7 +67,7 @@ def _selections(saved,tasks,by_id):
             budget=next(j["plan"]["original_vitis_calls_per_episode"] for j in saved["jobs"] if j["id"]==job)
             if len(group)!=budget:
                 raise ValueError("Incomplete original physical selection episode")
-            selected=select_trial(group)
+            selected=select_trial(group,frequency=saved["options"]["reward_mode"]=="dense_frequency")
             base={"id":f"{task_id}__{method}","task_id":task_id,"method":method,
                   "job":job,"part":task.part,"selected_original_case":None,"prepared":False}
             if selected is None:
@@ -200,7 +200,9 @@ def _physical_result(dest,row):
                 and drc["summary_verified"] and drc["clean"] and drc["violations"]==0)
     return {"id":row["id"],"status":"STRICT_CLEAN_DRC_OOC_E4" if strict else "ROUTED_OBSERVATION_NOT_STRICT_E4",
             "strict_clean_DRC_E4":strict,"original_hls_estimated_latency_ns":row["original_qualified_hls_latency_ns"],
-            "requested_clock_ns":row["clock_ns"],"physical_report":result,"board_inference_measured":False}
+            "requested_clock_ns":row["clock_ns"],
+            "validated_routed_requested_frequency_mhz":1000./row["clock_ns"] if strict else None,
+            "routed_maximum_frequency_proven":False,"physical_report":result,"board_inference_measured":False}
 
 
 def run_physical(saved,root,ident,authorize,*,vivado="vivado",timeout=14400):
