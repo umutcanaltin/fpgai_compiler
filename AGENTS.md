@@ -1,3 +1,5 @@
+**2026-12-06 HW-RL-34–36:** Require complete registered protocol coverage and exact distinct native budget before matched claims. Source-only episode witnesses do not authorize rewards. Comprehensive setup requires original application assets and explicit transfer target; preserve unavailable external slots and no implicit launch. No GitHub Actions.
+
 **2026-12-06 HW-RL-32/33:** No GitHub Actions. Transfer must use explicit target resource contracts, frozen source weights, disjoint smoke and exact matched budgets. External one-shot hls4ml is not an external optimizer reproduction; retain failed/unavailable cases, require original numerical and native evidence before any QoR claim. No native launch without exact explicit authorization.
 
 **2026-12-05 HW-RL-31:** Owner prohibits GitHub Actions for this research. Do not add, run, or dispatch workflows. Preserve matched clock protocols and independent native audit; no causal clock-head or independent-cohort claim.

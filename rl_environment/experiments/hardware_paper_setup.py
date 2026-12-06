@@ -19,6 +19,7 @@ from .hardware_experiment import (build_plan, _compatible_smoke_plan, _rebuild, 
 from .hardware_campaign import _regular_file, _read_jsonl
 from ..evaluation.hardware_capacity import smoke_projection
 from ..evaluation.hardware_clock_comparison import clock_comparison_contract
+from ..evaluation.hardware_setup_coverage import validate_comprehensive, coverage
 from .hardware_regimes import onnx_structure_sha256
 
 DEFAULT_SEEDS = (111, 222, 333, 444, 555)
@@ -32,7 +33,7 @@ def _hash(path):
 def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
           catalog_seed=111, vitis="vitis_hls", timeout=7200,
           mlp_directory=None, cnn_directory=None, samples_per_task=8,
-          transfer_target=None, external_hls4ml=False):
+          transfer_target=None, external_hls4ml=False, comprehensive=False):
     from examples.make_hw_rl_benchmark_catalog import make_catalog
     from examples.make_hw_rl_scenario_demo import make_demo_catalog
     from examples.append_hw_rl_trained_mnist import append_mnist
@@ -44,6 +45,9 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
         raise ValueError("At least three independent registered seeds required")
     if bool(mlp_directory) != bool(cnn_directory):
         raise ValueError("Provide both original private MNIST directories or neither")
+    validate_comprehensive(enabled=comprehensive, regimes=clock_regimes, seeds=seeds,
+                           trained=bool(mlp_directory and cnn_directory),
+                           transfer_target=transfer_target, external=external_hls4ml)
     root = Path(root).expanduser().absolute()
     if root.exists() or root.is_symlink():
         raise FileExistsError("Paper setup root is create-only")
@@ -139,7 +143,9 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
               "native_calls_by_setup":0, "native_training_started":False,
               "fixed_search_separate_studies":True,
               "registered_clock_comparison":clock_comparison_contract(clock_regimes),
-              "physical_implementation_qualified":False}
+              "physical_implementation_qualified":False,
+              "comprehensive_requested":comprehensive,
+              "protocol_coverage":coverage(registrations,trained=bool(mlp_directory),comprehensive=comprehensive)}
     _write_json_new(root/"setup.json", result)
     return result
 
@@ -157,6 +163,10 @@ def readiness(root):
             raise ValueError("Original paper catalog changed")
     if saved.get("registered_clock_comparison") != clock_comparison_contract([r["clock_regime"] for r in saved["registrations"]]):
         raise ValueError("Original clock comparison contract changed")
+    expected_coverage=coverage(saved["registrations"],trained=saved["trained_application_models_included"],
+                               comprehensive=saved["comprehensive_requested"])
+    if saved.get("protocol_coverage")!=expected_coverage:
+        raise ValueError("Original protocol coverage and budgets changed")
     rows = []
     for reg in saved["registrations"]:
         regime=reg["clock_regime"]
@@ -193,6 +203,8 @@ def readiness(root):
             if _hash(folder/"transfer.json")!=supplements["device_transfer"]["manifest_sha256"]:
                 raise ValueError("Original transfer registration changed")
             transfer,_,_,target_smoke=load_transfer(folder)
+            if any(supplements["device_transfer"][k]!=transfer[k] for k in ("target_smoke_calls","target_evaluation_calls")):
+                raise ValueError("Original transfer budgets differ from pinned registration")
             supplemental_status["device_transfer"]={"target_smoke_status":experiment_status(target_smoke),
                 "registered_evaluation_jobs":len(transfer["jobs"]),
                 "fresh_evaluation_calls":sum(j["plan"]["planned_max_original_vitis_calls"] for j in transfer["jobs"] if not Path(j["root"]).exists())}
@@ -202,10 +214,18 @@ def readiness(root):
             if _hash(folder/"external.json")!=supplements["external_hls4ml"]["manifest_sha256"]:
                 raise ValueError("Original external registration changed")
             _,external,_,_=load_external(folder)
+            if any(supplements["external_hls4ml"][k]!=external[k] for k in ("max_native_calls","prepared_native_calls")):
+                raise ValueError("Original external budgets differ from pinned registration")
             supplemental_status["external_hls4ml"]={"registered_cases":len(external["cases"]),
                 "source_ready_cases":sum(x["prepared"] for x in external["cases"]),
                 "source_unavailable_cases":sum(not x["prepared"] for x in external["cases"]),
                 "fresh_prepared_cases":sum(x["prepared"] and not (folder/x["case_id"]/".launch").exists() for x in external["cases"])}
+        if (reg["smoke_calls"]!=plans["smoke"]["total_native_call_budget"]
+            or reg["full_calls"]!=plans["full"]["total_native_call_budget"]
+            or reg["full_native_calls_by_split"]!=plans["full"]["native_calls_by_split"]
+            or reg["separate_reference_native_calls"]!=len(plans["full"]["registered_followup"]["reference_task_ids"])
+            or reg["separate_max_vivado_calls"]!=plans["full"]["registered_followup"]["physical_max_vivado_calls"]):
+            raise ValueError("Original setup main/follow-up budgets differ from pinned plans")
         smoke_status=experiment_status(plans["smoke"])
         full_status=experiment_status(plans["full"])
         row={"clock_regime":regime,"smoke_status":smoke_status,"full_status":full_status,
@@ -229,7 +249,8 @@ def readiness(root):
         rows.append(row)
     return {"status":"SOURCE_SETUP_REVALIDATED","native_calls_by_readiness":0,
             "native_launches_authorized":False,"studies":rows,
-            "both_regimes_share_test_models_not_independent":True}
+            "both_regimes_share_test_models_not_independent":True,
+            "protocol_coverage":expected_coverage}
 
 
 def main(argv=None):
@@ -246,10 +267,11 @@ def main(argv=None):
     p.add_argument("--samples-per-task",type=int,default=8)
     p.add_argument("--transfer-target-json")
     p.add_argument("--external-hls4ml",action="store_true")
+    p.add_argument("--comprehensive",action="store_true",help="Require both clock regimes, five seeds, original trained models, explicit transfer target and external grid")
     a=p.parse_args(argv)
     try:
         if a.status:
-            if a.seed or a.clock_regime or a.mlp_directory or a.cnn_directory or a.transfer_target_json or a.external_hls4ml:
+            if a.seed or a.clock_regime or a.mlp_directory or a.cnn_directory or a.transfer_target_json or a.external_hls4ml or a.comprehensive:
                 raise ValueError("Existing setup status uses pinned inputs")
             result=readiness(a.root)
             print(json.dumps(result,indent=2,sort_keys=True,allow_nan=False))
@@ -260,10 +282,10 @@ def main(argv=None):
                      mlp_directory=a.mlp_directory,cnn_directory=a.cnn_directory,
                      samples_per_task=a.samples_per_task,
                      transfer_target=json.loads(_regular_file(Path(a.transfer_target_json)).read_text()) if a.transfer_target_json else None,
-                     external_hls4ml=a.external_hls4ml)
+                     external_hls4ml=a.external_hls4ml,comprehensive=a.comprehensive)
         print(json.dumps(result,indent=2,sort_keys=True,allow_nan=False))
         return 0
-    except (ValueError,TypeError,KeyError,OSError,RuntimeError) as exc:
+    except (ValueError,TypeError,KeyError,OSError,RuntimeError,ImportError) as exc:
         print(f"Paper setup stopped: {type(exc).__name__}: {exc}",file=sys.stderr)
         return 2
 

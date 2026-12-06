@@ -165,10 +165,19 @@ def prepare(source_plan,root,*,grid=False):
                 case=root/ident
                 case.mkdir()
                 project=case/"project"
-                receipt=prepare_baseline(model_path=task.onnx,output_dir=project,
-                    bits=variant["precision_bits"],integer=variant["integer_bits"],
-                    reuse_factor=variant["reuse_factor"],part=task.part,
-                    clock_ns=task.initial_clock_ns,adapt_onnx_names=True)
+                try:
+                    receipt=prepare_baseline(model_path=task.onnx,output_dir=project,
+                        bits=variant["precision_bits"],integer=variant["integer_bits"],
+                        reuse_factor=variant["reuse_factor"],part=task.part,
+                        clock_ns=task.initial_clock_ns,adapt_onnx_names=True)
+                except ImportError:
+                    raise
+                except Exception as error:
+                    # Third-party parser/writer exceptions vary by release.
+                    # Record the failed requested slot, not fabricated infeasibility.
+                    cases.append({**row,"status":"EXTERNAL_CONVERSION_FAILED_NO_REPLACEMENT",
+                                  "reason":f"{type(error).__name__}: {error}"[:500]})
+                    continue
                 if (receipt["model_sha256"]!=task.onnx_sha256
                         or receipt["hls4ml_version"]!=PINNED_HLS4ML_VERSION
                         or receipt["native_synthesis"]!="NOT_EXECUTED"):
@@ -219,6 +228,10 @@ def _load(root):
     expected=[(task,case_id(task,v["slot"],reg["grid"]),v) for task in reg["task_ids"] for v in reg["variants"]]
     actual=[(row["task_id"],row["case_id"],{k:row[k] for k in ("slot","precision_bits","integer_bits","reuse_factor")}) for row in saved["cases"]]
     if actual!=expected:raise ValueError("External task or variant inventory changed")
+    if (saved["max_native_calls"]!=len(saved["cases"])
+        or saved["prepared_native_calls"]!=sum(row["prepared"] is True for row in saved["cases"])
+        or any(type(row["prepared"]) is not bool for row in saved["cases"])):
+        raise ValueError("Original external native slot budget changed")
     seen={}
     index={t.id:t for t in tasks}
     for row in saved["cases"]:
