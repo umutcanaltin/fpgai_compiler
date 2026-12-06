@@ -142,6 +142,8 @@ def _learning_curve_rows(saved, runs, tasks):
 
 
 def report(saved, output):
+    if saved.get("options",{}).get("reward_mode")=="dense_frequency":
+        raise ValueError("Frequency study requires hardware_frequency report, not latency-primary report")
     tasks = _rebuild(saved)
     acceptance = (_full_acceptance(saved, tasks)
                   if saved.get("options", {}).get("profile") == "full" else None)

@@ -1279,7 +1279,7 @@ def _audit_campaign_impl(*, root: str | Path, tasks, allow_incomplete: bool = Fa
                 previous_best_ns=prior_best, updated_best_ns=best,
                 qualified=independent["qualified"],
                 evaluated_latency_ns=independent["hls_estimated_latency_ns"],
-                evaluated_clock_ns=independent["requested_clock_ns"],
+                evaluated_clock_ns=state.clock_ns,
             )
             if (abs(float(trial["reward"]) - float(expected_reward)) > 1e-10
                     or trial["best_qualified_latency_ns"] != best):

@@ -187,7 +187,7 @@ class GymHardwareNativeEnv(gym.Env if gym is not None else object):
         reward_contract = hardware_reward_contract(
             mode=reward_mode, reference_ns=reward_reference_ns,
         )
-        if reward_contract["reward_mode"] == "dense_frequency" and self.fixed_clock_ns is not None:
+        if reward_contract["reward_mode"] == "dense_frequency" and fixed_clock_ns is not None:
             raise ValueError("Frequency optimization requires learnable clock actions")
         self.reward_mode = reward_contract["reward_mode"]
         self.reward_reference_ns = reward_contract["reward_reference_ns"]
@@ -340,14 +340,17 @@ class GymHardwareNativeEnv(gym.Env if gym is not None else object):
         previous = self.last_audit or {}
         timing = previous.get("hls_timing") or {}
         used = previous.get("original_hls_resource_consumed") or {}
+        best_objective = self.best_latency_ns
+        if self.reward_mode=="dense_frequency":
+            best_objective=min((r["clock_ns"] for r in self.history if r["audit"]["qualified"]),default=None)
         vals = [
             state.clock_ns / CLOCK_MAX_NS,
             _ln(state.limits.max_parallel_units),
             _ln(state.max_absolute_error),
             self.calls / self.max_vitis_calls,
             (self.max_vitis_calls-self.calls) / self.max_vitis_calls,
-            float(self.best_latency_ns is not None),
-            _ln(self.best_latency_ns) if self.best_latency_ns is not None else 0.,
+            float(best_objective is not None),
+            _ln(best_objective) if best_objective is not None else 0.,
             float(previous.get("qualified") is True),
             float(bool(previous)),
             _ln(previous["hls_estimated_latency_ns"])
@@ -513,7 +516,7 @@ class GymHardwareNativeEnv(gym.Env if gym is not None else object):
             updated_best_ns=self.best_latency_ns, qualified=qualified,
             evaluated_latency_ns=audit["hls_estimated_latency_ns"],
             reference_ns=self.reward_reference_ns,
-            evaluated_clock_ns=audit["requested_clock_ns"],
+            evaluated_clock_ns=state.clock_ns,
         )
         self.current = state
         self.last_audit = audit

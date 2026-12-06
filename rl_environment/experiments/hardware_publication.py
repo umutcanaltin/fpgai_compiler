@@ -71,6 +71,8 @@ def _plot_series(plt,root,stem,groups,*,xkey,ykey,xlabel,ylabel,reference=None,y
 
 
 def create_publication(saved,output):
+    if saved.get("options",{}).get("reward_mode")=="dense_frequency":
+        raise ValueError("Frequency study requires its registered frequency report, not latency-primary figures")
     if saved.get("options",{}).get("profile")!="full":
         raise ValueError("Publication figures require the complete preregistered full profile")
     output=Path(output).expanduser().absolute()
