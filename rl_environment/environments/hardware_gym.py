@@ -315,7 +315,9 @@ class GymHardwareNativeEnv(gym.Env if gym is not None else object):
         candidates = candidate_actions(state, max_actions=MAX_ACTIONS - 1)
         if len(candidates) >= MAX_ACTIONS:
             raise ValueError("Cannot expose a truncated action menu")
-        source_mask = action_mask(state, candidates)["source_compilable"]
+        source_decisions = action_mask(state, candidates)
+        source_mask = source_decisions["source_compilable"]
+        next_digests = source_decisions["source_next_state_sha256"]
         self.offers = (None, *candidates)
         self._mask = np.zeros(MAX_ACTIONS, np.int8)
         action_features = np.zeros((MAX_ACTIONS, ACTION_FEATURES), np.float32)
@@ -323,8 +325,12 @@ class GymHardwareNativeEnv(gym.Env if gym is not None else object):
         # A fixed-clock experiment has no clock-only policy action.
         self._mask[0] = int(self.fixed_clock_ns is None)
         action_features[0] = _features_for_action(None)
-        for i, (candidate, valid) in enumerate(zip(candidates, source_mask), 1):
-            self._mask[i] = int(valid)
+        for i, (candidate, valid, next_digest) in enumerate(zip(candidates, source_mask, next_digests), 1):
+            # At a fixed clock the full next-state digest is already known.
+            # Mask visited states before policy sampling; for continuous
+            # clocks the edit alone cannot establish complete-state novelty.
+            novel = self.fixed_clock_ns is None or next_digest not in self.visited
+            self._mask[i] = int(valid and novel)
             action_features[i] = _features_for_action(candidate)
             if candidate.operator_index is not None:
                 target_nodes[i] = len(state.model.tensors) + candidate.operator_index

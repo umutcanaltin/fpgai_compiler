@@ -171,6 +171,8 @@ def test_policy_source_preflight_exercises_real_fresh_policies(tmp_path):
     assert all(row["clock_ns"] == 32. for row in proposals)
     source_task = result["tasks"][0]
     assert source_task["initial_host_float_check"]["accepted"] is True
+    assert source_task["source_only_novel_walk"]["steps"] == 4
+    assert source_task["source_only_novel_walk"]["native_vitis_calls"] == 0
     assert source_task["source_packages"]
     assert all(p["native_vitis_calls"] == 0 for p in source_task["source_packages"])
     assert all(len(p["testbench_sha256"]) == 64 for p in source_task["source_packages"])

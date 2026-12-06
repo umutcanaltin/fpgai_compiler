@@ -380,3 +380,15 @@ def test_explicit_fpga_part_is_mandatory_in_source_hardware_tasks(cnn):
         HardwarePlanningEnvironment(cnn)
     with pytest.raises(ValueError, match="explicit hardware part"):
         initial_state(cnn, part="injection;bad")
+
+
+def test_complete_source_only_novel_architecture_walk(cnn):
+    from rl_environment.environments.hardware_space import source_novel_walk
+    state=initial_state(cnn,part=PART,clock_ns=32.)
+    witness=source_novel_walk(state,steps=10)
+    assert witness["native_vitis_calls"]==witness["policy_updates"]==0
+    assert witness["native_feasibility_known"] is False
+    assert len({r["state_sha256"] for r in witness["states"]})==10
+    assert state.state_sha256 not in {r["state_sha256"] for r in witness["states"]}
+    assert all(r["clock_ns"]==32. for r in witness["states"])
+    assert witness["initial_state_sha256"]==state.state_sha256

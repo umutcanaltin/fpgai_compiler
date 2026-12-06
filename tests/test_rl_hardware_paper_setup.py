@@ -11,7 +11,14 @@ def test_setup_prepares_matched_regimes_without_native(tmp_path, monkeypatch):
     monkeypatch.setattr(experiment,"_source_revision",lambda:"a"*40)
     monkeypatch.setattr(setup,"_runtime_identity",lambda:{"fixture":True})
     monkeypatch.setattr(setup.shutil,"which",lambda _: "/fixture/g++")
-    monkeypatch.setattr(setup,"source_preflight",lambda *a,**kw:{"native_vitis_calls":0,"fixture_only":True})
+    def fixture_preflight(tasks, **kw):
+        n=kw["calls_per_episode"]
+        return {"status":"SOURCE_PREFLIGHT_PASSED_NOT_NATIVE_QUALIFIED","native_vitis_calls":0,
+                "fixture_only":True,"tasks":[{"task_id":t.id,"initial_state_sha256":"initial",
+                "source_only_novel_walk":{"steps":n,"initial_state_sha256":"initial",
+                    "native_vitis_calls":0,"policy_updates":0,
+                    "states":[{"state_sha256":str(i)} for i in range(n)]}} for t in tasks]}
+    monkeypatch.setattr(setup,"source_preflight",fixture_preflight)
     monkeypatch.setattr(experiment,"run_campaign",lambda **kw:pytest.fail("native forbidden"))
     result=setup.setup(tmp_path/"study",seeds=[111,222,333])
     assert result["native_calls_by_setup"]==0 and not result["native_training_started"]
@@ -23,6 +30,9 @@ def test_setup_prepares_matched_regimes_without_native(tmp_path, monkeypatch):
     assert all(s["smoke_calls"]==160 and s["full_calls"]==36600 for s in result["registrations"])
     assert not (tmp_path/"study"/"fixed"/"full_native").exists()
     assert (tmp_path/"study"/"setup.json").is_file()
+    status=setup.readiness(tmp_path/"study")
+    assert status["status"]=="SOURCE_SETUP_REVALIDATED"
+    assert all(not x["smoke_accepted"] for x in status["studies"])
     with pytest.raises(FileExistsError):
         setup.setup(tmp_path/"study",seeds=[111,222,333])
 

@@ -82,14 +82,20 @@ def _cost_rows(saved, runs):
 
 
 def _verify_matched_initialization(a, b):
-    """Primary learned-vs-untrained contrast starts from identical tensors."""
+    """Every same-seed neural treatment uses the identical initialized tensors."""
     ma, mb = a["metadata"], b["metadata"]
     if ma["runtime_identity"] != mb["runtime_identity"]:
         raise ValueError("Paired jobs used differing numerical runtime settings")
-    if ma["method"] == "untrained_gnn" and mb["method"] == "ppo" and mb["message_passing"] and mb["trial_history"] and mb.get("contract_features", True):
-        digest = ma.get("initial_policy_sha256")
-        if not isinstance(digest, str) or len(digest) != 64 or digest != mb.get("initial_policy_sha256"):
-            raise ValueError("Trained PPO and untrained GNN did not start from identical seeded tensors")
+    from ..agents.hardware_algorithms import BASELINE_METHODS
+    neural_a, neural_b = ma["method"] not in BASELINE_METHODS, mb["method"] not in BASELINE_METHODS
+    for meta, neural in ((ma,neural_a),(mb,neural_b)):
+        digest=meta.get("initial_policy_sha256")
+        if neural and (not isinstance(digest,str) or len(digest)!=64):
+            raise ValueError("Neural treatment lacks original seeded tensor digest")
+        if not neural and digest is not None:
+            raise ValueError("Classical treatment unexpectedly declares neural initialization")
+    if neural_a and neural_b and ma["initial_policy_sha256"]!=mb["initial_policy_sha256"]:
+        raise ValueError("Matched neural algorithms/ablations did not start from identical seeded tensors")
 
 
 def _learning_curve_rows(saved, runs, tasks):

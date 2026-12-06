@@ -436,3 +436,21 @@ def test_hw09_reward_profiles_use_each_original_audited_step_not_a_surrogate(
     assert first.is_file() and second.is_file()
     assert json.loads(first.read_text())["reward"] == -.05
     assert json.loads(second.read_text())["reward"] == feasible_reward
+
+
+def test_fixed_clock_observation_masks_known_visited_designs(env_task):
+    model,samples,root=env_task
+    env=GymHardwareNativeEnv(model,samples,root,part=PART,resource_caps=CAPS,
+        max_absolute_error=.1,initial_clock_ns=14.,fixed_clock_ns=14.,max_vitis_calls=3,
+        execute_native=False)
+    before,_=env.reset(seed=101)
+    index=int(np.flatnonzero(before["action_mask"])[0])
+    assert index>0
+    candidate=env.preview_action((index,14.))
+    env.visited.add(candidate.state_sha256)
+    after=env._observation()
+    assert after["action_mask"][index]==0
+    assert np.any(after["action_mask"])
+    assert env.calls==0 and not root.exists()
+    with pytest.raises(ValueError,match="masked"):
+        env.preview_action((index,14.))

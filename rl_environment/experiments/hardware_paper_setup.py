@@ -174,6 +174,16 @@ def readiness(root):
                     or preflight.get("native_vitis_calls")!=0
                     or {x["task_id"] for x in preflight["tasks"]}!={t.id for t in tasks}):
                 raise ValueError("Incomplete original setup source-preflight receipt")
+            expected_steps=plans[kind]["jobs"][0]["plan"]["original_vitis_calls_per_episode"]
+            for task_receipt in preflight["tasks"]:
+                walk=task_receipt["source_only_novel_walk"]
+                states=walk["states"]
+                if (walk["steps"]!=expected_steps or len(states)!=expected_steps
+                    or walk["native_vitis_calls"]!=0 or walk["policy_updates"]!=0
+                    or len({r["state_sha256"] for r in states})!=expected_steps
+                    or walk["initial_state_sha256"] in {r["state_sha256"] for r in states}
+                    or walk["initial_state_sha256"]!=task_receipt["initial_state_sha256"]):
+                    raise ValueError("Missing complete source-only episode-sized architecture witness")
         _compatible_smoke_plan(plans["full"],_rebuild(plans["full"]))
         supplements=reg["supplemental_studies"]
         supplemental_status={}

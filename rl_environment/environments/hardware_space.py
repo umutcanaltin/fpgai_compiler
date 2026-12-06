@@ -445,6 +445,46 @@ def candidate_actions(state: HardwareState, *, max_actions: int = 512
     return tuple(edits)
 
 
+def source_novel_walk(initial: HardwareState, *, steps: int, max_actions: int = 511):
+    """Deterministic source-only witness for a complete episode-sized path.
+
+    No reward, policy, simulated HLS, or vendor call. The fixed initial
+    clock is deliberately preserved, even for later learned-clock studies.
+    This proves existence of one legal path, NOT that all policies will
+    find one or that any selected architecture is natively feasible.
+    """
+    if type(steps) is not int or not 1 <= steps <= 30:
+        raise ValueError("Bounded positive source-walk length required")
+    state = initial
+    # A stronger witness than native novelty: do not revisit the initial
+    # architecture either, even though it has not yet been synthesized.
+    visited = {state.state_sha256}
+    rows = []
+    for step in range(steps):
+        offers = candidate_actions(state, max_actions=max_actions)
+        for index, action in enumerate(offers, 1):
+            decision = transition(state, action)
+            if decision.status != "SOURCE_ACCEPTED" or decision.next.state_sha256 in visited:
+                continue
+            if decision.next.clock_ns != initial.clock_ns:
+                raise RuntimeError("Architecture-only source walk changed the clock")
+            state = decision.next
+            visited.add(state.state_sha256)
+            rows.append({"step": step, "source_action_index": index,
+                         "state_sha256": state.state_sha256,
+                         "source_cpp_sha256": decision.source_cpp_sha256,
+                         "clock_ns": state.clock_ns})
+            break
+        else:
+            raise ValueError(f"No novel source-only architecture path at step {step}/{steps}")
+        # The next Gym observation must also be representable, including
+        # the final post-step observation. Never truncate its source menu.
+        candidate_actions(state, max_actions=max_actions)
+    return {"steps": steps, "initial_state_sha256": initial.state_sha256,
+            "states": rows, "native_vitis_calls": 0, "policy_updates": 0,
+            "native_feasibility_known": False}
+
+
 def action_features(state: HardwareState, actions: tuple[HardwareEdit, ...]) -> list[dict]:
     """Policy-ready, variable-length typed action descriptions without rewards.
 
@@ -489,6 +529,7 @@ def action_mask(state: HardwareState, actions: tuple[HardwareEdit, ...]) -> dict
         "source_compilable": [d.status == "SOURCE_ACCEPTED" for d in decisions],
         "reason": [d.reason for d in decisions],
         "source_cpp_sha256": [d.source_cpp_sha256 for d in decisions],
+        "source_next_state_sha256": [d.next.state_sha256 if d.status=="SOURCE_ACCEPTED" else None for d in decisions],
         "action_count": len(decisions),
         "source_compilability_not_native_feasibility": True,
         "native_vitis_calls": 0,

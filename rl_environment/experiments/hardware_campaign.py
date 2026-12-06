@@ -40,7 +40,7 @@ from ..agents.hardware_agent import original_hls_diagnostics
 from ..environments.hardware_gym import GymHardwareNativeEnv, MAX_ACTIONS, _validated_native_result
 from ..infrastructure.hardware_native import _regular_file, audit_native_case, planned_case
 from ..environments.hardware_space import (
-    HardwareEdit, candidate_actions, initial_state, transition, compile_state,
+    HardwareEdit, candidate_actions, initial_state, transition, compile_state, source_novel_walk,
 )
 from ..reward import (
     HARDWARE_REWARD_MODES, DEFAULT_HARDWARE_REFERENCE_NS,
@@ -447,7 +447,11 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
     for plan in policy_plans:
         key = (plan["method"], plan["hidden"], plan["message_passing"], plan["trial_history"],
                plan["ppo_epochs"], plan["ppo_clip"], plan["contract_features"])
-        configs[key] = plan
+        # One representative seed per identical representation/algorithm.
+        # Record the actual chosen seed instead of implying every seed
+        # received independent source-policy proposal coverage.
+        if key not in configs or plan["seed"] < configs[key]["seed"]:
+            configs[key] = plan
     from ..agents.hardware_agent import torch
     with TemporaryDirectory(prefix="fpgai-rl-source-preflight-") as directory:
         root = Path(directory)
@@ -508,13 +512,15 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                         raise RuntimeError("Source preflight unexpectedly trained or selected a no-op")
                     package_check(candidate)
                     policy_checks.append({
-                        "method": key[0], "message_passing": key[2],
+                        "method": key[0], "representative_seed": plan["seed"], "message_passing": key[2],
                         "trial_history": key[3], "contract_features": key[6], "action_index": int(action[0]),
                         "clock_ns": float(action[1]), "source_state_sha256": candidate.state_sha256,
                         "rejected_source_proposals": rejected,
                     })
+                walk = source_novel_walk(env.initial, steps=calls_per_episode, max_actions=MAX_ACTIONS-1)
                 checks.append({
                     "task_id": task.id, "source_actions": len(allowed),
+                    "source_only_novel_walk": walk,
                     "fresh_policy_proposals": policy_checks,
                     "source_packages": list(packages.values()),
                     "initial_host_float_check": host,
@@ -530,7 +536,9 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
             finally:
                 env.close()
     return {"status": "SOURCE_PREFLIGHT_PASSED_NOT_NATIVE_QUALIFIED",
-            "compiler_binding": binding, "tasks": checks, "native_vitis_calls": 0}
+            "compiler_binding": binding, "tasks": checks, "native_vitis_calls": 0,
+            "policy_proposal_coverage":"lowest_registered_seed_per_method_and_representation",
+            "source_walk_scope":"one_architecture_only_path_per_task_not_policy_guarantee"}
 
 
 def _trial_record(episode: int, step: int, task: HardwareTask, *,
