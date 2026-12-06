@@ -1,9 +1,9 @@
-"""Bounded original hls4ml default-configuration comparator.
+"""Bounded original hls4ml default and fixed-grid comparator.
 
 Dense rank-two base-test graphs only: avoids pretending that CNN NCHW
 layout or unsupported Gemm import has been verified. Every registered
 graph retains its source/conversion/native status. The comparison is
-one-shot vs one-shot, not an external optimizer or bit-exact equivalence.
+one-shot or budget-matched fixed-grid search, not a third-party optimizer reproduction or bit-exact equivalence.
 Original native tools require explicit foreground one-case authorization.
 """
 from __future__ import annotations
@@ -27,6 +27,7 @@ from .hardware_followup import _audited_full
 from .hardware_report import _csv
 from ..environments.hardware_space import RESOURCE_NAMES
 from ..timing import parse_hls_timing
+from ..evaluation.hardware_external_grid import grid_contract, case_id, budget_rows, QUALIFIED, INFEASIBLE
 from fpgai_research.experiments.hls4ml_baseline import prepare_baseline
 from fpgai_research.experiments.hls4ml_csim_stage import csim_only_options,safe_project
 from fpgai_research.experiments.hls4ml_csim_numeric import numeric_matrix
@@ -52,6 +53,13 @@ def _inventory(project):
     return {str(p.relative_to(project)):_sha(p) for p in sorted(project.rglob("*")) if p.is_file()}
 
 
+def _firmware_digest(inventory):
+    # Generated firmware and weights only; exclude path-bearing project config.
+    files={k:v for k,v in inventory.items() if k.startswith("firmware/")}
+    if not files:raise ValueError("Original hls4ml firmware inventory missing")
+    return sha256(json.dumps(files,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
 def _verify_inventory(project,expected,*,fresh=False):
     for name,digest in expected.items():
         p=project/name
@@ -61,19 +69,27 @@ def _verify_inventory(project,expected,*,fresh=False):
         raise ValueError("External project already changed or contains unregistered files")
 
 
-def _registered(source,tasks):
+def _registered(source,tasks,*,grid=False):
     if source["options"]["profile"]!="full" or source["options"]["clock_regime"]!="fixed":
         raise ValueError("External default reference requires fixed-clock full study")
     base=set(source["registered_analysis"]["primary_test_task_ids"])
     ids=[t.id for t in tasks if t.id in base and source["operator_family_by_task"][t.id]=="dense_matmul"]
     if not ids:raise ValueError("No registered dense base-test graphs")
     default=ArchitectureRequest()
-    return {"task_ids":ids,"hls4ml_version":PINNED_HLS4ML_VERSION,
+    budgets={j["plan"]["original_vitis_calls_per_episode"] for j in source["jobs"] if j["plan"]["split"]=="test"}
+    if len(budgets)!=1:raise ValueError("Original test budgets differ")
+    variants=grid_contract(next(iter(budgets)),grid=grid)
+    if variants[0]["precision_bits"]!=default.precision_bits or variants[0]["integer_bits"]!=default.integer_bits:
+        raise ValueError("Original default architecture differs from first external grid point")
+    return {"task_ids":ids,"grid":grid,"variants":variants,"hls4ml_version":PINNED_HLS4ML_VERSION,
             "precision_bits":default.precision_bits,"integer_bits":default.integer_bits,
             "reuse_factor":1,"backend":"Vitis","io_type":"io_parallel",
-            "expected_hls_calls_per_supported_task":1,"source_conversion_failures_retained":True,
-            "compare_only_first_source_search_trial":True,
+            "expected_hls_calls_per_supported_task":len(variants),"source_conversion_failures_retained":True,
+            "compare_only_first_source_search_trial":not grid,
             "full_search_budget_equivalence_claimed":False,
+            "matched_full_budget_requires_all_original_slots":True,
+            "duplicate_effective_generated_designs_are_not_native_calls":True,
+            "grid_optimizer_is_our_fixed_schedule_not_third_party_algorithm":True,
             "bit_exact_arithmetic_claimed":False,
             "source_policy_training_cost_excluded_from_one_shot_comparison":True,
             "scope":"rank_two_dense_base_tasks_only"}
@@ -118,14 +134,14 @@ def _options(raw):
     return result
 
 
-def prepare(source_plan,root):
+def prepare(source_plan,root,*,grid=False):
     import hls4ml
     if str(hls4ml.__version__)!=PINNED_HLS4ML_VERSION:
         raise ValueError("Install the pinned original hls4ml release")
     source_plan=Path(source_plan).expanduser().absolute()
     source=_json(source_plan)
     tasks=_rebuild(source)
-    registration=_registered(source,tasks)
+    registration=_registered(source,tasks,grid=grid)
     if any(Path(j["root"]).exists() for j in source["jobs"]):
         raise ValueError("Register external comparison before native source study")
     smoke=_json(source["options"]["smoke_plan_file"])
@@ -138,39 +154,48 @@ def prepare(source_plan,root):
     cases=[]
     for task in tasks:
         if task.id not in registration["task_ids"]:continue
-        row={"task_id":task.id,"onnx_sha256":task.onnx_sha256,"samples_sha256":task.samples_sha256,
-             "part":task.part,"clock_ns":task.initial_clock_ns,"caps":list(task.resource_caps),
-             "max_absolute_error":task.max_absolute_error,"prepared":False}
-        try:
-            x,y=_reference(task)
-            case=root/task.id
-            case.mkdir()
-            project=case/"project"
-            receipt=prepare_baseline(model_path=task.onnx,output_dir=project,
-                bits=registration["precision_bits"],integer=registration["integer_bits"],
-                reuse_factor=registration["reuse_factor"],part=task.part,
-                clock_ns=task.initial_clock_ns,adapt_onnx_names=True)
-            if (receipt["model_sha256"]!=task.onnx_sha256
-                    or receipt["hls4ml_version"]!=PINNED_HLS4ML_VERSION
-                    or receipt["native_synthesis"]!="NOT_EXECUTED"):
-                raise ValueError("Original hls4ml E1 receipt differs")
-            safe_project(project)
-            options=_regular_file(project/"build_opt.tcl")
-            options.write_text(_options(options.read_text()))
-            tb=project/"tb_data"
-            tb.mkdir(exist_ok=True)
-            (tb/"tb_input_features.dat").write_text(_text(x))
-            (tb/"tb_output_predictions.dat").write_text(_text(y))
-            _regular_file(project/"build_prj.tcl")
-            if list(project.rglob("*_csynth.xml")) or list(project.rglob("csim_results.log")):
-                raise ValueError("External preparation unexpectedly contains native results")
-            inventory=_inventory(project)
-            cases.append({**row,"prepared":True,"status":"SOURCE_READY_NOT_NATIVE",
-                          "inputs":list(x.shape),"outputs":list(y.shape),
-                          "project_files_sha256":inventory})
-        except (ValueError,OSError,RuntimeError,TypeError,KeyError,NotImplementedError,AssertionError) as error:
-            cases.append({**row,"status":"CONVERSION_OR_STAGING_UNAVAILABLE_NO_REPLACEMENT",
-                          "reason":f"{type(error).__name__}: {error}"[:500]})
+        seen=set()
+        for variant in registration["variants"]:
+            ident=case_id(task.id,variant["slot"],grid)
+            row={"task_id":task.id,"case_id":ident,**variant,"onnx_sha256":task.onnx_sha256,"samples_sha256":task.samples_sha256,
+                 "part":task.part,"clock_ns":task.initial_clock_ns,"caps":list(task.resource_caps),
+                 "max_absolute_error":task.max_absolute_error,"prepared":False}
+            try:
+                x,y=_reference(task)
+                case=root/ident
+                case.mkdir()
+                project=case/"project"
+                receipt=prepare_baseline(model_path=task.onnx,output_dir=project,
+                    bits=variant["precision_bits"],integer=variant["integer_bits"],
+                    reuse_factor=variant["reuse_factor"],part=task.part,
+                    clock_ns=task.initial_clock_ns,adapt_onnx_names=True)
+                if (receipt["model_sha256"]!=task.onnx_sha256
+                        or receipt["hls4ml_version"]!=PINNED_HLS4ML_VERSION
+                        or receipt["native_synthesis"]!="NOT_EXECUTED"):
+                    raise ValueError("Original hls4ml E1 receipt differs")
+                safe_project(project)
+                options=_regular_file(project/"build_opt.tcl")
+                options.write_text(_options(options.read_text()))
+                tb=project/"tb_data"
+                tb.mkdir(exist_ok=True)
+                (tb/"tb_input_features.dat").write_text(_text(x))
+                (tb/"tb_output_predictions.dat").write_text(_text(y))
+                _regular_file(project/"build_prj.tcl")
+                if list(project.rglob("*_csynth.xml")) or list(project.rglob("csim_results.log")):
+                    raise ValueError("External preparation unexpectedly contains native results")
+                inventory=_inventory(project)
+                effective=_firmware_digest(inventory)
+                if effective in seen:
+                    cases.append({**row,"status":"DUPLICATE_GENERATED_DESIGN_NO_NATIVE_CALL",
+                                  "project_files_sha256":inventory,"firmware_sha256":effective})
+                    continue
+                seen.add(effective)
+                cases.append({**row,"firmware_sha256":effective,"prepared":True,"status":"SOURCE_READY_NOT_NATIVE",
+                              "inputs":list(x.shape),"outputs":list(y.shape),
+                              "project_files_sha256":inventory})
+            except (ValueError,OSError,RuntimeError,TypeError,KeyError,NotImplementedError,AssertionError) as error:
+                cases.append({**row,"status":"CONVERSION_OR_STAGING_UNAVAILABLE_NO_REPLACEMENT",
+                              "reason":f"{type(error).__name__}: {error}"[:500]})
     result={"schema":SCHEMA,"source_revision_sha":source["source_revision_sha"],
             "source_plan":str(source_plan),"source_plan_sha256":_sha(source_plan),
             "root":str(root),"registration":registration,"cases":cases,
@@ -189,25 +214,34 @@ def _load(root):
     if _sha(saved["source_plan"])!=saved["source_plan_sha256"]:raise ValueError("Source plan changed")
     source=_json(saved["source_plan"])
     tasks=_rebuild(source)
-    if _registered(source,tasks)!=saved["registration"]:raise ValueError("External registration changed")
-    if [row["task_id"] for row in saved["cases"]]!=saved["registration"]["task_ids"]:
-        raise ValueError("External task inventory changed")
+    reg=saved["registration"]
+    if _registered(source,tasks,grid=reg["grid"])!=reg:raise ValueError("External registration changed")
+    expected=[(task,case_id(task,v["slot"],reg["grid"]),v) for task in reg["task_ids"] for v in reg["variants"]]
+    actual=[(row["task_id"],row["case_id"],{k:row[k] for k in ("slot","precision_bits","integer_bits","reuse_factor")}) for row in saved["cases"]]
+    if actual!=expected:raise ValueError("External task or variant inventory changed")
+    seen={}
     index={t.id:t for t in tasks}
     for row in saved["cases"]:
         t=index[row["task_id"]]
         if (row["onnx_sha256"],row["samples_sha256"],row["part"],row["clock_ns"],row["caps"],row["max_absolute_error"])!=(t.onnx_sha256,t.samples_sha256,t.part,t.initial_clock_ns,list(t.resource_caps),t.max_absolute_error):
             raise ValueError("External task constraints changed")
-        if row["prepared"]:
-            p=root/t.id/"project"
+        if row["prepared"] or row["status"]=="DUPLICATE_GENERATED_DESIGN_NO_NATIVE_CALL":
+            p=root/row["case_id"]/"project"
             _verify_inventory(p,row["project_files_sha256"])
+            effective=_firmware_digest(row["project_files_sha256"])
+            if row["firmware_sha256"]!=effective:raise ValueError("External firmware digest changed")
+            previous=seen.setdefault(t.id,set())
+            if row["prepared"] == (effective in previous):raise ValueError("External duplicate firmware disposition changed")
+            if not row["prepared"]:continue
+            previous.add(effective)
             e1=_json(p/"research_baseline.json")
             reg=saved["registration"]
             if (e1.get("schema")!="fpgai-research/hls4ml-baseline/v2"
                 or e1.get("model_sha256")!=t.onnx_sha256
                 or e1.get("hls4ml_version")!=reg["hls4ml_version"]
                 or e1.get("part")!=t.part or e1.get("clock_ns")!=t.initial_clock_ns
-                or e1.get("reuse_factor")!=reg["reuse_factor"]
-                or e1.get("precision")!=f"ap_fixed<{reg['precision_bits']},{reg['integer_bits']},AP_RND,AP_SAT>"
+                or e1.get("reuse_factor")!=row["reuse_factor"]
+                or e1.get("precision")!=f"ap_fixed<{row['precision_bits']},{row['integer_bits']},AP_RND,AP_SAT>"
                 or e1.get("backend")!="Vitis" or e1.get("io_type")!="io_parallel"
                 or e1.get("native_synthesis")!="NOT_EXECUTED"):
                 raise ValueError("Original external source receipt no longer matches registered compiler configuration")
@@ -227,7 +261,7 @@ def _load(root):
 
 
 def _observations(project,case,row,receipt):
-    result={"task_id":row["task_id"],"qualified":False,"qualified_latency_ns":None,
+    result={"task_id":row["task_id"],"case_id":row["case_id"],"slot":row["slot"],"qualified":False,"qualified_latency_ns":None,
             "raw_metrics":None,"numeric_max_absolute_error":None,"timing":None,
             "status":"NATIVE_INVOCATION_NOT_QUALIFIED"}
     _verify_inventory(project,row["project_files_sha256"])
@@ -260,10 +294,10 @@ def _observations(project,case,row,receipt):
         same_uncertainty=abs(timing["hls_clock_uncertainty_ns"]-round(row["clock_ns"]*.27,2))<=.0001
         counts={k:int(m[k]) if isinstance(m.get(k),str) and m[k].isdecimal() else None for k in RESOURCE_NAMES}
         cycles=int(m["latency_worst"]) if isinstance(m.get("latency_worst"),str) and m["latency_worst"].isdecimal() else None
-        good=(error<=row["max_absolute_error"] and same_uncertainty and timing["hls_timing_feasible"]
-              and cycles is not None and cycles>0 and all(counts[k] is not None and counts[k]<=cap
-                   for k,cap in zip(RESOURCE_NAMES,row["caps"])))
-        result.update(status="QUALIFIED_MATCHED_EXTERNAL_HLS_ESTIMATE" if good else "OBSERVED_NOT_MATCHED_OR_INFEASIBLE",
+        complete=bool(same_uncertainty and cycles is not None and cycles>0 and all(counts[k] is not None for k in RESOURCE_NAMES))
+        good=bool(complete and error<=row["max_absolute_error"] and timing["hls_timing_feasible"]
+                  and all(counts[k]<=cap for k,cap in zip(RESOURCE_NAMES,row["caps"])))
+        result.update(status=QUALIFIED if good else INFEASIBLE if complete else "NATIVE_OBSERVATION_INCOMPARABLE",
                       qualified=bool(good),qualified_latency_ns=cycles*row["clock_ns"] if good else None,
                       raw_metrics=m,numeric_max_absolute_error=error,timing=timing,
                       matched_hls_uncertainty=same_uncertainty)
@@ -275,7 +309,7 @@ def _observations(project,case,row,receipt):
 def run_case(root,ident,authorize):
     if type(authorize) is not int or authorize!=1:raise ValueError("Exact one original external HLS call required")
     root,saved,source,_=_load(root)
-    row=next((r for r in saved["cases"] if r["task_id"]==ident and r["prepared"]),None)
+    row=next((r for r in saved["cases"] if r["case_id"]==ident and r["prepared"]),None)
     if row is None:raise ValueError("Unknown or unavailable external case")
     _,acceptance,_=_audited_full(source)
     case=root/ident;project=case/"project"
@@ -324,13 +358,13 @@ def report(root,output):
     _,acceptance,jobs=_audited_full(source)
     rows=[]
     for row in saved["cases"]:
-        case=root/row["task_id"]
+        case=root/row["case_id"]
         if not row["prepared"]:
-            rows.append({"task_id":row["task_id"],"status":row["status"],"qualified":False,"qualified_latency_ns":None});continue
+            rows.append({"task_id":row["task_id"],"case_id":row["case_id"],"slot":row["slot"],"status":row["status"],"qualified":False,"qualified_latency_ns":None});continue
         if not (case/"native.json").is_file():
             if not (case/".launch").is_file():
                 raise ValueError("Prepared external case has not been attempted")
-            rows.append({"task_id":row["task_id"],"status":"ATTEMPT_INCOMPLETE_NO_NATIVE_RECEIPT",
+            rows.append({"task_id":row["task_id"],"case_id":row["case_id"],"slot":row["slot"],"status":"ATTEMPT_INCOMPLETE_NO_NATIVE_RECEIPT",
                          "qualified":False,"qualified_latency_ns":None})
             continue
         receipt=_json(case/"native.json")
@@ -338,22 +372,37 @@ def report(root,output):
             raise ValueError("External vendor identity differs from original study")
         rows.append(_observations(case/"project",case,row,receipt))
     paired=[]
-    for row in rows:
+    reg=saved["registration"]
+    calls=len(reg["variants"])
+    for task in reg["task_ids"]:
+        external=[row for row in rows if row["task_id"]==task]
         for seed in source["options"]["seeds"]:
-            trial=next(t for t in jobs[f"s{seed}_ppo_test"] if t["task_id"]==row["task_id"] and t["step"]==0)
-            eligible=row["status"] in ("QUALIFIED_MATCHED_EXTERNAL_HLS_ESTIMATE","OBSERVED_NOT_MATCHED_OR_INFEASIBLE") and row.get("matched_hls_uncertainty") is True
-            a,b=row["qualified_latency_ns"],trial["qualified_latency_ns"]
-            paired.append({"task_id":row["task_id"],"seed":seed,"external_status":row["status"],
-                           "external_latency_ns":a,"ppo_first_call_latency_ns":b,
-                           "matched_external_observation_available":eligible,
-                           "conditional_ppo_over_external_latency_ratio":b/a if eligible and a is not None and b is not None else None})
+            trials=[t for t in jobs[f"s{seed}_ppo_test"] if t["task_id"]==task]
+            paired.extend(budget_rows(external,trials,seed=seed,task_id=task,calls=calls))
+    summaries=[]
+    for budget in range(1,calls+1):
+        cells=[r for r in paired if r["budget"]==budget]
+        complete=[r for r in cells if r["matched_native_prefix"]]
+        full=len(complete)==len(cells)
+        summaries.append({"budget":budget,"registered_seed_task_cells":len(cells),
+                          "matched_seed_task_cells":len(complete),
+                          "matched_distinct_tasks":len({r["task_id"] for r in complete}),
+                          "complete_registered_cohort":full,
+                          "ppo_win_score_complete_cohort":sum(r["ppo_win_score"] for r in complete)/len(cells) if full else None,
+                          "descriptive_available_cell_win_score":sum(r["ppo_win_score"] for r in complete)/len(complete) if complete else None,
+                          "available_cells_not_full_cohort":not full})
     output=Path(output).expanduser().absolute()
     output.mkdir(parents=True,exist_ok=False)
-    _csv(output/"external_cases.csv",rows);_csv(output/"external_vs_ppo_first_call.csv",paired)
+    _csv(output/"external_cases.csv",rows)
+    _csv(output/"external_vs_ppo_budget.csv",paired)
+    _csv(output/"external_budget_summary.csv",summaries)
     result={"schema":SCHEMA,"external_plan_sha256":_sha(root/"external.json"),
-            "registered_tasks":len(rows),"qualified_external_tasks":sum(r["qualified"] for r in rows),
+            "registered_tasks":len(reg["task_ids"]),"registered_slots":len(rows),
+            "qualified_external_slots":sum(r["qualified"] for r in rows),
             "source_full_study_audited":True,"native_calls_by_report":0,
-            "reused_external_one_shot_per_task_not_independent_seeds":True,
+            "reused_external_grid_per_task_not_independent_seeds":True,
+            "grid":reg["grid"],"final_budget":calls,"final_budget_summary":summaries[-1],
+            "matched_full_budget_comparison_available":reg["grid"] and summaries[-1]["complete_registered_cohort"],
             "external_search_algorithm_reproduced":False,"statistical_superiority_claimed":False,
             "physical_speedup_claimed":False}
     _write_json_new(output/"summary.json",result)
@@ -363,16 +412,19 @@ def report(root,output):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root",required=True);p.add_argument("--source-plan");p.add_argument("--authorize-calls",type=int)
+    p.add_argument("--grid",action="store_true",help="Register ten fixed external design points, matching original budget")
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--prepare",action="store_true");mode.add_argument("--run-case");mode.add_argument("--report")
     a=p.parse_args(argv)
     try:
         if a.prepare:
             if not a.source_plan or a.authorize_calls is not None:raise ValueError("Prepare is source-only; source plan required")
-            result=prepare(a.source_plan,a.root)
-        elif a.run_case:result=run_case(a.root,a.run_case,a.authorize_calls)
+            result=prepare(a.source_plan,a.root,grid=a.grid)
+        elif a.run_case:
+            if a.grid:raise ValueError("Execution uses registered grid only")
+            result=run_case(a.root,a.run_case,a.authorize_calls)
         else:
-            if a.authorize_calls is not None:raise ValueError("Report is read-only")
+            if a.authorize_calls is not None or a.grid:raise ValueError("Report is read-only and uses registered grid")
             result=report(a.root,a.report)
         print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
     except (OSError,ValueError,TypeError,KeyError,RuntimeError,ImportError) as e:

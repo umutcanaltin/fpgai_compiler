@@ -106,7 +106,7 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
                 "target_smoke_calls":transfer["target_smoke_calls"],"target_evaluation_calls":transfer["target_evaluation_calls"]}
         if external_hls4ml and regime=="fixed":
             from .hardware_external import prepare as prepare_external
-            external = prepare_external(full_file, study/"external_hls4ml")
+            external = prepare_external(full_file, study/"external_hls4ml", grid=True)
             supplemental["external_hls4ml"] = {"manifest_sha256":_hash(study/"external_hls4ml"/"external.json"),
                 "max_native_calls":external["max_native_calls"],"prepared_native_calls":external["prepared_native_calls"]}
         registrations.append({
@@ -195,7 +195,7 @@ def readiness(root):
             supplemental_status["external_hls4ml"]={"registered_cases":len(external["cases"]),
                 "source_ready_cases":sum(x["prepared"] for x in external["cases"]),
                 "source_unavailable_cases":sum(not x["prepared"] for x in external["cases"]),
-                "fresh_prepared_cases":sum(x["prepared"] and not (folder/x["task_id"]/".launch").exists() for x in external["cases"])}
+                "fresh_prepared_cases":sum(x["prepared"] and not (folder/x["case_id"]/".launch").exists() for x in external["cases"])}
         smoke_status=experiment_status(plans["smoke"])
         full_status=experiment_status(plans["full"])
         row={"clock_regime":regime,"smoke_status":smoke_status,"full_status":full_status,
