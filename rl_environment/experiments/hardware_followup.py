@@ -16,7 +16,7 @@ from math import isfinite
 
 from .hardware_experiment import _rebuild, _full_acceptance, audit_job, _case_tool_identity, _check_full_launch
 from .hardware_campaign import _environment, _regular_file, _read_jsonl, _write_json_new
-from ..evaluation.hardware_followup_selection import select_trial
+from ..evaluation.hardware_followup_selection import select_trial, routed_periods, summarize_routed_clock_sweep
 from ..infrastructure.hardware_native import execute_native_case, audit_native_case, planned_case
 from ..environments.hardware_gym import _validated_native_result
 from fpgai_research.toolchains.vivado.project import make_vivado_tcl
@@ -59,6 +59,7 @@ def _selections(saved,tasks,by_id):
     registration=saved["registered_followup"]
     index={t.id:t for t in tasks}
     rows=[]
+    frequency=saved["options"]["reward_mode"]=="dense_frequency"
     for task_id in registration["physical_task_ids"]:
         task=index[task_id]
         for method in registration["physical_methods"]:
@@ -67,7 +68,7 @@ def _selections(saved,tasks,by_id):
             budget=next(j["plan"]["original_vitis_calls_per_episode"] for j in saved["jobs"] if j["id"]==job)
             if len(group)!=budget:
                 raise ValueError("Incomplete original physical selection episode")
-            selected=select_trial(group,frequency=saved["options"]["reward_mode"]=="dense_frequency")
+            selected=select_trial(group,frequency=frequency)
             base={"id":f"{task_id}__{method}","task_id":task_id,"method":method,
                   "job":job,"part":task.part,"selected_original_case":None,"prepared":False}
             if selected is None:
@@ -75,7 +76,8 @@ def _selections(saved,tasks,by_id):
             src=Path(selected["native_case"])
             row={**base,"selected_original_case":str(src),"original_state_sha256":selected["native_state_sha256"],
                  "original_qualified_hls_latency_ns":selected["qualified_latency_ns"],
-                 "clock_ns":selected["requested_clock_ns"],"step":selected["step"]}
+                 "original_hls_requested_clock_ns":selected["requested_clock_ns"],"step":selected["step"]}
+            periods=routed_periods(selected["requested_clock_ns"]) if frequency else [selected["requested_clock_ns"]]
             try:
                 inv=_attested(src/"vitis_invocation.json","vitis_hls",src/"run_hls.tcl",src/"model.cpp",src/"tb.cpp")
                 inventory=inventory_vitis_rtl(src)
@@ -83,13 +85,20 @@ def _selections(saved,tasks,by_id):
                     or inv["rtl_output_sha256"]!=inventory["rtl_sha256"]
                     or inv["rom_output_sha256"]!=inventory["rom_sha256"]):
                     raise ValueError("Original RTL/ROM differs from Vitis attestation")
-                tcl=make_vivado_tcl(part=task.part,clock_ns=row["clock_ns"])
-                rows.append({**row,"prepared":True,"status":"SOURCE_READY_NOT_ROUTED",
-                             "source_sha256":{n:_sha(src/n) for n in SOURCE_FILES},
-                             "original_invocation_sha256":_sha(src/"vitis_invocation.json"),
-                             "rtl_inventory":inventory,"vivado_tcl_sha256":sha256(tcl.encode()).hexdigest()})
+                source_hashes={n:_sha(src/n) for n in SOURCE_FILES}
+                invocation_hash=_sha(src/"vitis_invocation.json")
+                ready={"prepared":True,"status":"SOURCE_READY_NOT_ROUTED",
+                       "source_sha256":source_hashes,"original_invocation_sha256":invocation_hash,
+                       "rtl_inventory":inventory}
             except (OSError,ValueError,TypeError,KeyError) as error:
-                rows.append({**row,"status":"ORIGINAL_RTL_UNAVAILABLE_NO_REPLACEMENT","reason":str(error)})
+                ready={"prepared":False,"status":"ORIGINAL_RTL_UNAVAILABLE_NO_REPLACEMENT","reason":str(error)}
+            for period in periods:
+                ident=f"{row['id']}__p{round(period*100):04d}" if frequency else row["id"]
+                candidate={**row,**ready,"id":ident,"clock_ns":period}
+                if candidate["prepared"]:
+                    tcl=make_vivado_tcl(part=task.part,clock_ns=period)
+                    candidate["vivado_tcl_sha256"]=sha256(tcl.encode()).hexdigest()
+                rows.append(candidate)
     return rows
 
 
@@ -181,7 +190,7 @@ def run_reference(saved,root,ident,authorize):
 
 def _physical_result(dest,row):
     _verify_inputs(dest,row);vd=dest/"vivado";receipt=vd/"vivado_invocation.json"
-    if not receipt.exists():return {"id":row["id"],"status":"PREPARED_NOT_RUN","strict_clean_DRC_E4":False}
+    if not receipt.exists():return {"id":row["id"],"status":"ATTEMPT_WITHOUT_RECEIPT" if (vd/".launch.lock").exists() else "PREPARED_NOT_RUN","strict_clean_DRC_E4":False}
     _regular_file(receipt)
     inv=_attested(receipt,"vivado",vd/"run_vivado.tcl",dest/"model.cpp",dest/"tb.cpp")
     inventory=row["rtl_inventory"]
@@ -200,6 +209,7 @@ def _physical_result(dest,row):
                 and drc["summary_verified"] and drc["clean"] and drc["violations"]==0)
     return {"id":row["id"],"status":"STRICT_CLEAN_DRC_OOC_E4" if strict else "ROUTED_OBSERVATION_NOT_STRICT_E4",
             "strict_clean_DRC_E4":strict,"original_hls_estimated_latency_ns":row["original_qualified_hls_latency_ns"],
+            "original_hls_requested_clock_ns":row["original_hls_requested_clock_ns"],
             "requested_clock_ns":row["clock_ns"],
             "validated_routed_requested_frequency_mhz":1000./row["clock_ns"] if strict else None,
             "routed_maximum_frequency_proven":False,"physical_report":result,"board_inference_measured":False}
@@ -237,6 +247,7 @@ def audit(saved,root):
             physical.append({"id":row["id"],"status":"NOT_AUDITED","reason":str(e),"strict_clean_DRC_E4":False})
     return {"schema":SCHEMA,"native_calls_by_audit":0,"reference":reference,"physical":physical,
             "strict_clean_DRC_E4_count":sum(r["strict_clean_DRC_E4"] for r in physical),
+            "routed_clock_sweep":summarize_routed_clock_sweep(doc["physical_cases"],physical),
             "board_deployment_qualified":False}
 
 

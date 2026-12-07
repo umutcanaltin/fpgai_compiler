@@ -2,6 +2,7 @@
 from math import isfinite
 from ..clock_actions import normalize_clock_period_ns, CLOCK_MIN_NS, CLOCK_MAX_NS
 from .hardware_statistics import summarize_budget, paired_budget_rows
+from .hardware_followup_selection import ROUTED_PERIOD_FACTORS
 
 
 def frequency_contract():
@@ -9,7 +10,9 @@ def frequency_contract():
             "search_ceiling_mhz":1000./CLOCK_MIN_NS,
             "primary_endpoint":"final_budget_feasibility_first_shortest_qualified_requested_period",
             "secondary_endpoint":"latency_of_selected_fastest_clock_design",
-            "clock_is_requested_not_routed_fmax":True,"global_maximum_proven":False}
+            "clock_is_requested_not_routed_fmax":True,"global_maximum_proven":False,
+            "separate_routed_followup_period_factors":list(ROUTED_PERIOD_FACTORS),
+            "routed_followup_fixed_selected_rtl":True}
 
 
 def period_trials(rows):
