@@ -46,9 +46,13 @@ def _context(saved,root):
     return root,tasks,reg,acceptance,sources
 
 
-def _checkpoints(saved,root,tasks,reg,acceptance,sources):
-    return {j["id"]:macro.audit(saved,tasks,j,sources[j["seed"]],root,acceptance)["checkpoint"]
-            for j in reg["training_jobs"]}
+def _checkpoints(saved,root,tasks,reg,acceptance,sources,*,diagnostics=None):
+    checkpoints={}
+    for j in reg["training_jobs"]:
+        rows=[] if diagnostics is not None else None
+        checkpoints[j["id"]]=macro.audit(saved,tasks,j,sources[j["seed"]],root,acceptance,diagnostics=rows)["checkpoint"]
+        if diagnostics is not None:diagnostics.extend(rows)
+    return checkpoints
 
 
 def _evaluate(saved,root,tasks,reg,acceptance,sources,checkpoints,job,**kw):
@@ -136,7 +140,10 @@ def report(saved,root,warm_root,output,*,smoke_root=None):
     _smoke(saved,root,tasks,smoke_root)
     _disjoint(root,warm_root,output,saved["root"],smoke_root)
     wr,_,wreg=warm._registration(saved,warm_root)
-    checkpoints=_checkpoints(saved,root,tasks,reg,acceptance,sources)
+    diagnostics=[]
+    checkpoints=_checkpoints(saved,root,tasks,reg,acceptance,sources,diagnostics=diagnostics)
+    from ..evaluation.hardware_macro_diagnostics import summarize_macro_training
+    training_curves=summarize_macro_training(reg["training_jobs"],diagnostics)
     results={}
     for job in reg["evaluation_jobs"]:
         results[job["seed"],job["source_family"]]=_evaluate(saved,root,tasks,reg,acceptance,sources,checkpoints,job,run=False)
@@ -162,8 +169,10 @@ def report(saved,root,warm_root,output,*,smoke_root=None):
             summaries.append({"source_family":source,"target_family":target,"baseline":label,"budget":budget,**stats})
     output=Path(output).expanduser().absolute();output.mkdir(parents=True,exist_ok=False)
     warm._csv(output/"family_budget_curves.csv",curves);warm._csv(output/"family_summary.csv",summaries)
+    warm._csv(output/"macro_training_diagnostics.csv",diagnostics);warm._csv(output/"macro_training_pass_curves.csv",training_curves)
     result={"schema":SCHEMA,"status":"AUDITED_COMPLETE","registration":reg,"summary":summaries,
             "original_family_native_calls":reg["max_native_calls"],"cold_prefix_reused_not_double_counted":True,
+            "macro_training_diagnostic_rows":len(diagnostics),"macro_training_pass_curves":training_curves,
             "native_calls_by_report":0,"secondary_descriptive_not_primary_inference":True}
     _write_json_new(output/"summary.json",result);return result
 

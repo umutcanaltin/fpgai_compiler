@@ -228,13 +228,15 @@ def _acceptance(saved,tasks):
             else verify_smoke_acceptance(saved))
 
 
-def _macro_checkpoints(saved,tasks,reg,root,acceptance,sources,*,supervised_seeds=()):
+def _macro_checkpoints(saved,tasks,reg,root,acceptance,sources,*,supervised_seeds=(),diagnostics=None):
     from .hardware_macro_training import audit
     checkpoints={};surrogates={}
     for job in reg["macro_training_jobs"]:
         seed=job["seed"];variant=job["representation_variant"]
         corpus=[] if seed in supervised_seeds and variant=="full" else None
-        receipt=audit(saved,tasks,job,sources[seed],root,acceptance,collector=corpus)
+        rows=[] if diagnostics is not None else None
+        receipt=audit(saved,tasks,job,sources[seed],root,acceptance,collector=corpus,diagnostics=rows)
+        if diagnostics is not None:diagnostics.extend(rows)
         checkpoints[seed,variant]=receipt["checkpoint"]
         if corpus is not None:
             surrogates[seed]=fit_surrogate(corpus,seed=seed,reference_ns=saved["options"]["reward_reference_ns"])
@@ -313,7 +315,10 @@ def report(saved,root,output,*,smoke_root=None):
     root,tasks,reg=_registration(saved,root);acceptance=_acceptance(saved,tasks)
     smoke_receipt=_warm_smoke(saved,tasks,root,smoke_root)
     sources=_sources(saved,tasks,acceptance)
-    checkpoints,surrogates=_macro_checkpoints(saved,tasks,reg,root,acceptance,sources,supervised_seeds=saved["options"]["seeds"])
+    diagnostics=[]
+    checkpoints,surrogates=_macro_checkpoints(saved,tasks,reg,root,acceptance,sources,supervised_seeds=saved["options"]["seeds"],diagnostics=diagnostics)
+    from ..evaluation.hardware_macro_diagnostics import summarize_macro_training
+    training_curves=summarize_macro_training(reg["macro_training_jobs"],diagnostics)
     runs={}
     for job in reg["jobs"]:
         runs[job["id"]]=_job(saved,root,tasks,reg,job,acceptance,sources[job["seed"]],run=False,macro_checkpoint=_checkpoint_for(checkpoints,job),
@@ -420,6 +425,8 @@ def report(saved,root,output,*,smoke_root=None):
     _csv(output/"extended_budget_trials.csv",extended)
     _csv(output/"extended_budget_summary.csv",extended_summary)
     _csv(output/"training_costs.csv",training_costs)
+    _csv(output/"macro_training_diagnostics.csv",diagnostics)
+    _csv(output/"macro_training_pass_curves.csv",training_curves)
     _csv(output/"training_amortization.csv",amortization)
     _csv(output/"source_candidate_pools.csv",pool_rows)
     if application_ids:
@@ -434,6 +441,7 @@ def report(saved,root,output,*,smoke_root=None):
             "extended_budget_endpoints":extended_summary,"training_amortization":amortization,
             "supervised_training_receipts":[{"seed":seed,**surrogates[seed][1]} for seed in seeds],
             "publication_figures":figures,"architecture_summary_rows":len(architecture_rows),
+            "macro_training_diagnostic_rows":len(diagnostics),"macro_training_pass_curves":training_curves,
             "primary_base_task_ids":primary_ids,"secondary_application_task_ids":application_ids,
             "secondary_application_endpoints":application_summary,"native_application_classification_accuracy_measured":False,
             "equal_budget_primary_endpoints":[r for r in equal_summary if r["primary"]],

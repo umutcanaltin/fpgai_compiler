@@ -37,7 +37,7 @@ def _agent(source_job,seed,variant="full"):
         **macro_representation(p,variant))
 
 
-def _episode(saved,job,index,task,agent,dest,acceptance,*,run,collector=None):
+def _episode(saved,job,index,task,agent,dest,acceptance,*,run,collector=None,diagnostics=None):
     if task.split!="train":raise ValueError("Heldout task cannot enter macro training")
     if dest.is_symlink():raise ValueError("Unsafe macro training episode")
     opts=saved["options"]
@@ -101,6 +101,10 @@ def _episode(saved,job,index,task,agent,dest,acceptance,*,run,collector=None):
         if collector is not None:
             from ..evaluation.hardware_qor_surrogate import audited_sample
             collector.append(audited_sample(task,state,source_snapshot,audit))
+        if diagnostics is not None:
+            if run:raise ValueError("Diagnostics require original read-only replay")
+            from ..evaluation.hardware_macro_diagnostics import episode_diagnostic
+            diagnostics.append(episode_diagnostic(job,initial,record))
         return record
     finally:env.close()
 
@@ -117,7 +121,7 @@ def _checkpoint_provenance(saved,tasks,job,source_job,initial):
             "actual_training_task_ids":sorted(trained),"training_source_family":job.get("source_family"),
             "initial_policy_sha256":initial,"runtime_identity":_runtime_identity(),
             "learning_mode":"terminal_reward_source_macro","representation_variant":job.get("representation_variant","full"),"reward_mode":p["reward_mode"],
-            "reward_reference_ns":p["reward_reference_ns"],"network_regime":p["network_regime"],
+            "reward_reference_ns":p["reward_reference_ns"],"network_regime":"family" if "source_family" in job else p["network_regime"],
             "clock_regime":"search","fixed_clock_ns":None,"registered_macro_job_sha256":_digest(job)}
 
 
@@ -137,11 +141,14 @@ def _prefix(dest,total):
     return count
 
 
-def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=False,segment=None,collector=None):
+def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=False,segment=None,collector=None,diagnostics=None):
     """Replay all completed episodes, then optionally append exact new calls."""
     if collector is not None and (authorize is not None or collector):
         raise ValueError("Supervised corpus must start empty and collect only complete read-only audit")
     collected=[] if collector is not None else None
+    if diagnostics is not None and (authorize is not None or diagnostics):
+        raise ValueError("Diagnostics collector must start empty and collect complete read-only audit")
+    diagnostic_rows=[] if diagnostics is not None else None
     total=job["native_calls"]
     if total!=len(job["schedule"]) or not total:raise ValueError("Invalid macro training budget")
     by_task={t.id:t for t in tasks}
@@ -176,7 +183,7 @@ def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=
         # Reconstruct the optimizer and policy exactly from immutable original
         # source trajectories, native audits and gradient records; no vendor calls.
         for i in range(start):
-            _episode(saved,job,i,by_task[job["schedule"][i]],agent,dest/f"episode_{i:06d}",acceptance,run=False,collector=collected)
+            _episode(saved,job,i,by_task[job["schedule"][i]],agent,dest/f"episode_{i:06d}",acceptance,run=False,collector=collected,diagnostics=diagnostic_rows)
         if authorize is not None:
             if not resume:
                 dest.mkdir(parents=True,exist_ok=False);_write_json_new(dest/"job.json",meta)
@@ -193,9 +200,11 @@ def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=
         if (any(manifest.get(k)!=v for k,v in provenance.items()) or _policy_digest(frozen)!=final
                 or manifest["online_updates"]!=agent.updates or agent.updates!=total*agent.ppo_epochs):
             raise ValueError("Final macro checkpoint differs from exact audited optimizer replay")
+        if diagnostic_rows is not None and len(diagnostic_rows)!=total:raise ValueError("Incomplete audited macro diagnostics")
         if collector is not None:
             if len(collected)!=total:raise ValueError("Incomplete audited supervised corpus")
             collector.extend(collected)
+        if diagnostics is not None:diagnostics.extend(diagnostic_rows)
         return {"status":"AUDITED_COMPLETE","job":job["id"],"native_calls":total,
                 "checkpoint":str(checkpoint),"policy_sha256":final,"native_calls_by_audit":0}
 
@@ -209,5 +218,5 @@ def train(saved,tasks,job,source_job,root,acceptance,authorize,*,resume=False,se
     return result
 
 
-def audit(saved,tasks,job,source_job,root,acceptance,*,collector=None):
-    return _process(saved,tasks,job,source_job,root/job["id"],acceptance,collector=collector)
+def audit(saved,tasks,job,source_job,root,acceptance,*,collector=None,diagnostics=None):
+    return _process(saved,tasks,job,source_job,root/job["id"],acceptance,collector=collector,diagnostics=diagnostics)
