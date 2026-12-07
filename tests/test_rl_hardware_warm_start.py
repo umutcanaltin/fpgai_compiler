@@ -9,11 +9,14 @@ def test_registration_exact_budget_and_separate_smoke():
     tasks=[SimpleNamespace(id=n,split=s,trained_mnist_directory=None) for n,s in (("t","train"),("a","test"),("b","test"))]
     args=dict(profile="full",clock_regime="search",reward_mode="dense_latency",seeds=[1,2],tasks=tasks,calls=10)
     r=warm_start_contract(**args)
-    assert r["max_native_calls"]==160 and len(r["jobs"])==8
+    assert r["evaluation_native_calls"]==200 and len(r["jobs"])==10
+    assert r["macro_training_native_calls"]==20 and r["max_native_calls"]==220
+    assert all(j["schedule"]==["t"]*10 for j in r["macro_training_jobs"])
     assert all(j["task_ids"]==["a","b"] and j["native_calls"]==20 for j in r["jobs"])
-    smoke_tasks=[SimpleNamespace(id="v",split="validation",trained_mnist_directory=None)]
+    smoke_tasks=[SimpleNamespace(id=n,split=s,trained_mnist_directory=None) for n,s in (("t","train"),("v","validation"))]
     smoke=warm_start_contract(**{**args,"profile":"smoke","tasks":smoke_tasks,"calls":4})
-    assert smoke["split"]=="validation" and smoke["max_native_calls"]==32
+    assert smoke["split"]=="validation" and smoke["evaluation_native_calls"]==40
+    assert smoke["macro_training_native_calls"]==8 and smoke["max_native_calls"]==48
     assert not smoke["requires_separate_warm_smoke"] and r["requires_separate_warm_smoke"]
     for change in ({"reward_mode":"dense_frequency"},{"clock_regime":"fixed"}):
         assert warm_start_contract(**{**args,**change})["max_native_calls"]==0

@@ -3,25 +3,36 @@ from dataclasses import asdict, replace
 import numpy as np
 from ..clock_actions import normalize_clock_period_ns
 
-ARMS=("cold_search","untrained_init_search","trained_init_search","trained_init_policy")
+ARMS=("cold_search","untrained_init_search","trained_init_search","trained_init_policy","macro_trained_init_search")
 MAX_INITIAL_EDITS=32
 MAX_PROPOSALS=64
 
 
 def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, calls):
-    enabled=profile in ("full","smoke") and clock_regime=="search" and reward_mode!="dense_frequency"
+    enabled=profile in ("full","smoke") and clock_regime=="search" and reward_mode=="dense_latency"
     split="validation" if profile=="smoke" else "test"
     ids=sorted(t.id for t in tasks if t.split==split and t.trained_mnist_directory is None) if enabled else []
     jobs=[{"id":f"s{s}_{arm}","seed":s,"arm":arm,"task_ids":ids,
            "native_calls":len(ids)*calls} for s in seeds for arm in ARMS] if enabled else []
+    train=sorted(t.id for t in tasks if t.split=="train") if enabled else []
+    train_jobs=[]
+    for seed in seeds if enabled else ():
+        rng=np.random.default_rng(seed)
+        schedule=[train[int(i)] for _ in range(calls) for i in rng.permutation(len(train))]
+        train_jobs.append({"id":f"s{seed}_macro_train","seed":seed,"schedule":schedule,"native_calls":len(schedule)})
+    training=sum(j["native_calls"] for j in train_jobs)
+    evaluation=sum(j["native_calls"] for j in jobs)
     return {"enabled":enabled,"arms":list(ARMS),"split":split,"base_catalog_only":True,
+            "macro_training_jobs":train_jobs,"macro_training_native_calls":training,"evaluation_native_calls":evaluation,
+            "macro_training_reward":"one_dense_latency_reward_per_complete_sampled_architecture",
+            "macro_training_checkpoint_selection":"final_only_no_test_updates",
             "requires_separate_warm_smoke":enabled and profile=="full",
             "source_initializer_edits":"min(32,max(4,2*compute_operator_count))",
             "initializer_architecture_edits_only_with_joint_clock":True,
             "initializer_native_feedback":False,"initializer_policy_updates":False,
             "refinement":"incumbent_coordinate_random_same_seed_and_rule",
             "first_candidate_counts_as_native_call":True,"calls_per_task":calls,
-            "jobs":jobs,"max_native_calls":sum(j["native_calls"] for j in jobs),
+            "jobs":jobs,"max_native_calls":training+evaluation,
             "existing_incremental_ppo_separate":True,"global_optimum_claimed":False}
 
 

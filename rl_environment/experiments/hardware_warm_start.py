@@ -56,17 +56,20 @@ def _dependencies(saved,tasks,seed,acceptance):
     return next(j for j in saved["jobs"] if j["id"]==f"s{seed}_ppo_{split}")
 
 
-def _agent(saved,tasks,job,source_job):
+def _agent(saved,tasks,job,source_job,macro_checkpoint=None):
     p=source_job["plan"]
     agent=create_hardware_method("ppo",seed=job["seed"],hidden=p["hidden"],ppo_epochs=p["ppo_epochs"],ppo_clip=p["ppo_clip"],
         message_passing=p["message_passing"],use_trial_history=p["trial_history"],use_contract_features=p["contract_features"])
     initial=_policy_digest(agent)
     manifest=None
-    if job["arm"].startswith("trained_"):
-        checkpoint=p["checkpoint_loaded_for_frozen_evaluation"]
+    if job["arm"].startswith("trained_") or job["arm"]=="macro_trained_init_search":
+        checkpoint=macro_checkpoint if job["arm"]=="macro_trained_init_search" else p["checkpoint_loaded_for_frozen_evaluation"]
+        if checkpoint is None:raise ValueError("Missing audited macro checkpoint")
         manifest=agent.load_private(checkpoint,load_optimizer=False)
         _validate_frozen_checkpoint(manifest,plan=p,schedule=[t for t in tasks if t.split==p["split"]],source_rev=saved["source_revision_sha"])
         if manifest["initial_policy_sha256"]!=initial or manifest["seed"]!=job["seed"] or manifest["reward_mode"]!=saved["options"]["reward_mode"]:
+            raise ValueError("Warm-start checkpoint initialization/objective mismatch")
+        if job["arm"]=="macro_trained_init_search" and manifest.get("learning_mode")!="terminal_reward_source_macro":
             raise ValueError("Warm-start checkpoint initialization/objective mismatch")
     return agent,{"initial_policy_sha256":initial,"frozen_policy_sha256":_policy_digest(agent),"checkpoint_manifest":manifest}
 
@@ -141,10 +144,10 @@ def _episode(saved,job,task,agent,root,*,run,acceptance,calls):
     finally:env.close()
 
 
-def _job(saved,root,tasks,reg,job,acceptance,source_job,*,run):
+def _job(saved,root,tasks,reg,job,acceptance,source_job,*,run,macro_checkpoint=None):
     dest=root/job["id"]
     if dest.is_symlink():raise ValueError("Unsafe warm-start job root")
-    agent,identity=_agent(saved,tasks,job,source_job)
+    agent,identity=_agent(saved,tasks,job,source_job,macro_checkpoint=macro_checkpoint)
     meta=_canonical({"schema":SCHEMA,"plan_sha256":_digest(saved),"job":job,"runtime":_runtime_identity(),
                     "policy":identity,"native_budget":job["native_calls"]})
     if run:
@@ -166,6 +169,15 @@ def _acceptance(saved,tasks):
             else verify_smoke_acceptance(saved))
 
 
+def _macro_checkpoints(saved,tasks,reg,root,acceptance,sources):
+    from .hardware_macro_training import audit
+    result={}
+    for job in reg["macro_training_jobs"]:
+        receipt=audit(saved,tasks,job,sources[job["seed"]],root,acceptance)
+        result[job["seed"]]=receipt["checkpoint"]
+    return result
+
+
 def _warm_smoke(saved,tasks,root,smoke_root):
     if saved["options"]["profile"]=="smoke":
         if smoke_root is not None:raise ValueError("Smoke cannot depend on another warm smoke")
@@ -176,9 +188,10 @@ def _warm_smoke(saved,tasks,root,smoke_root):
     if smoke_root.resolve()==root.resolve() or smoke_root.resolve().is_relative_to(root.resolve()) or root.resolve().is_relative_to(smoke_root.resolve()):
         raise ValueError("Full and warm smoke roots must be disjoint")
     acceptance=_acceptance(smoke,smoke_tasks)
+    sources={s:_dependencies(smoke,smoke_tasks,s,acceptance) for s in smoke["options"]["seeds"]}
+    checkpoints=_macro_checkpoints(smoke,smoke_tasks,reg,smoke_root,acceptance,sources)
     for job in reg["jobs"]:
-        source=_dependencies(smoke,smoke_tasks,job["seed"],acceptance)
-        _job(smoke,smoke_root,smoke_tasks,reg,job,acceptance,source,run=False)
+        _job(smoke,smoke_root,smoke_tasks,reg,job,acceptance,sources[job["seed"]],run=False,macro_checkpoint=checkpoints[job["seed"]])
     return {"root":str(smoke_root),"plan_sha256":_digest(smoke),"native_calls":reg["max_native_calls"]}
 
 
@@ -190,21 +203,35 @@ def run_job(saved,root,ident,authorize,*,smoke_root=None):
     if (root/ident).exists() or (root/ident).is_symlink():raise FileExistsError("Warm-start job already attempted; no retry")
     _warm_smoke(saved,tasks,root,smoke_root)
     acceptance=_acceptance(saved,tasks)
-    source_job=_dependencies(saved,tasks,job["seed"],acceptance)
+    sources={s:_dependencies(saved,tasks,s,acceptance) for s in saved["options"]["seeds"]}
+    checkpoints=_macro_checkpoints(saved,tasks,reg,root,acceptance,sources)
+    source_job=sources[job["seed"]]
     _check_full_launch(acceptance,vitis=saved["options"]["vitis"],root=root/ident,calls=authorize)
-    rows=_job(saved,root,tasks,reg,job,acceptance,source_job,run=True)
-    replay=_job(saved,root,tasks,reg,job,acceptance,source_job,run=False)
+    rows=_job(saved,root,tasks,reg,job,acceptance,source_job,run=True,macro_checkpoint=checkpoints[job["seed"]])
+    replay=_job(saved,root,tasks,reg,job,acceptance,source_job,run=False,macro_checkpoint=checkpoints[job["seed"]])
     if rows!=replay:raise ValueError("Warm-start job independent replay differs")
     return {"status":"AUDITED_COMPLETE","job":ident,"original_native_calls":sum(map(len,rows.values()))}
+
+
+def run_macro_training(saved,root,ident,authorize,*,smoke_root=None,resume=False,segment=None):
+    from .hardware_macro_training import train
+    root,tasks,reg=_registration(saved,root)
+    job=next((x for x in reg["macro_training_jobs"] if x["id"]==ident),None)
+    if job is None:raise ValueError("Unknown registered macro training job")
+    _warm_smoke(saved,tasks,root,smoke_root)
+    acceptance=_acceptance(saved,tasks)
+    source=_dependencies(saved,tasks,job["seed"],acceptance)
+    return train(saved,tasks,job,source,root,acceptance,authorize,resume=resume,segment=segment)
 
 
 def report(saved,root,output,*,smoke_root=None):
     root,tasks,reg=_registration(saved,root);acceptance=_acceptance(saved,tasks)
     smoke_receipt=_warm_smoke(saved,tasks,root,smoke_root)
     sources={s:_dependencies(saved,tasks,s,acceptance) for s in saved["options"]["seeds"]}
+    checkpoints=_macro_checkpoints(saved,tasks,reg,root,acceptance,sources)
     runs={}
     for job in reg["jobs"]:
-        runs[job["id"]]=_job(saved,root,tasks,reg,job,acceptance,sources[job["seed"]],run=False)
+        runs[job["id"]]=_job(saved,root,tasks,reg,job,acceptance,sources[job["seed"]],run=False,macro_checkpoint=checkpoints[job["seed"]])
     curves=[];eff=[];summaries=[]
     for seed in saved["options"]["seeds"]:
         for arm in reg["arms"][1:]:
@@ -214,6 +241,8 @@ def report(saved,root,output,*,smoke_root=None):
                 seed=seed,split=reg["split"],baseline_label="untrained_init_search",candidate_label="trained_init_search",calls=reg["calls_per_task"]))
         curves.extend(paired_budget_rows(runs[f"s{seed}_trained_init_policy"],runs[f"s{seed}_trained_init_search"],
                 seed=seed,split=reg["split"],baseline_label="trained_init_policy",candidate_label="trained_init_search",calls=reg["calls_per_task"]))
+        curves.extend(paired_budget_rows(runs[f"s{seed}_trained_init_search"],runs[f"s{seed}_macro_trained_init_search"],
+                seed=seed,split=reg["split"],baseline_label="trained_init_search",candidate_label="macro_trained_init_search",calls=reg["calls_per_task"]))
     eff=efficiency_rows(curves,calls=reg["calls_per_task"])
     for baseline,candidate in sorted({(x["baseline"],x["candidate"]) for x in eff}):
         for factor in TARGET_FACTORS:
@@ -228,24 +257,30 @@ def report(saved,root,output,*,smoke_root=None):
     _csv(output/"matched_budget_curves.csv",curves);_csv(output/"search_efficiency_trials.csv",eff)
     _csv(output/"search_efficiency_summary.csv",summaries)
     result={"schema":SCHEMA,"complete_matched_cohort":True,"original_native_calls":reg["max_native_calls"],
-            "native_calls_by_report":0,"endpoints":summaries,"split":reg["split"],
+            "native_calls_by_report":0,"macro_training_native_calls":reg["macro_training_native_calls"],
+            "evaluation_native_calls":reg["evaluation_native_calls"],"endpoints":summaries,"split":reg["split"],
             "warm_smoke_acceptance":smoke_receipt,"global_optimum_claimed":False}
     _write_json_new(output/"summary.json",result);return result
 
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--plan-file",required=True);p.add_argument("--root",required=True)
-    modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--status",action="store_true");modes.add_argument("--run-job");modes.add_argument("--report")
-    p.add_argument("--authorize-calls",type=int);p.add_argument("--smoke-root");a=p.parse_args(argv)
+    modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--status",action="store_true");modes.add_argument("--run-job");modes.add_argument("--run-macro-training");modes.add_argument("--report")
+    p.add_argument("--authorize-calls",type=int);p.add_argument("--smoke-root");p.add_argument("--resume",action="store_true");p.add_argument("--stop-after-episodes",type=int);a=p.parse_args(argv)
     try:
         saved=_json(a.plan_file)
-        if a.run_job:result=run_job(saved,a.root,a.run_job,a.authorize_calls,smoke_root=a.smoke_root)
+        if (a.resume or a.stop_after_episodes is not None) and not a.run_macro_training:
+            raise ValueError("Resume/segment options are only for registered macro training")
+        if a.run_macro_training:
+            if a.authorize_calls is None:raise ValueError("Explicit macro native authorization required")
+            result=run_macro_training(saved,a.root,a.run_macro_training,a.authorize_calls,smoke_root=a.smoke_root,resume=a.resume,segment=a.stop_after_episodes)
+        elif a.run_job:result=run_job(saved,a.root,a.run_job,a.authorize_calls,smoke_root=a.smoke_root)
         else:
             if a.authorize_calls is not None:raise ValueError("Status/report authorizes zero vendor calls")
             if a.report:result=report(saved,a.root,a.report,smoke_root=a.smoke_root)
             else:
                 root,_,reg=_registration(saved,a.root)
-                result={"registration":reg,"jobs":[{**j,"status":"ATTEMPTED_REQUIRES_AUDIT" if (root/j["id"]).exists() else "FRESH"} for j in reg["jobs"]],
+                result={"registration":reg,"jobs":[{**j,"status":"ATTEMPTED_REQUIRES_AUDIT" if (root/j["id"]).exists() else "FRESH"} for j in (*reg["macro_training_jobs"],*reg["jobs"])],
                         "native_calls_by_status":0}
         print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
     except (OSError,ValueError,TypeError,KeyError,RuntimeError) as e:
