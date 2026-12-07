@@ -36,7 +36,7 @@ def _agent(source_job,seed):
         message_passing=p["message_passing"],use_trial_history=p["trial_history"],use_contract_features=p["contract_features"])
 
 
-def _episode(saved,job,index,task,agent,dest,acceptance,*,run):
+def _episode(saved,job,index,task,agent,dest,acceptance,*,run,collector=None):
     if task.split!="train":raise ValueError("Heldout task cannot enter macro training")
     if dest.is_symlink():raise ValueError("Unsafe macro training episode")
     opts=saved["options"]
@@ -51,6 +51,11 @@ def _episode(saved,job,index,task,agent,dest,acceptance,*,run):
         before=_policy_digest(agent)
         depth=min(32,max(4,2*sum(op.kind in COMPUTE_KINDS for op in env.initial.model.operators)))
         state,trace,tape=sampled_source_initialize(env,agent,obs,edits=depth)
+        source_snapshot=None
+        if collector is not None:
+            if run:raise ValueError("Supervised corpus collection requires read-only replay")
+            from ..evaluation.hardware_qor_surrogate import snapshot
+            source_snapshot=snapshot(env._observation())
         initial=_canonical({"schema":SCHEMA,"episode":index,"task_id":task.id,"seed":seed,
             "policy_before_sha256":before,"initial_state_sha256":env.initial.state_sha256,
             "candidate_state_sha256":state.state_sha256,"requested_clock_ns":state.clock_ns,
@@ -90,6 +95,9 @@ def _episode(saved,job,index,task,agent,dest,acceptance,*,run):
         elif _json(dest/"trial.json")!=record:raise ValueError("Macro original gradient/receipt does not replay")
         if set(x.name for x in dest.iterdir())!={"initialization.json","case","trial.json"}:
             raise ValueError("Unexpected macro episode inventory")
+        if collector is not None:
+            from ..evaluation.hardware_qor_surrogate import audited_sample
+            collector.append(audited_sample(task,state,source_snapshot,audit))
         return record
     finally:env.close()
 
@@ -122,8 +130,11 @@ def _prefix(dest,total):
     return count
 
 
-def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=False,segment=None):
+def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=False,segment=None,collector=None):
     """Replay all completed episodes, then optionally append exact new calls."""
+    if collector is not None and (authorize is not None or collector):
+        raise ValueError("Supervised corpus must start empty and collect only complete read-only audit")
+    collected=[] if collector is not None else None
     total=job["native_calls"]
     if total!=len(job["schedule"]) or not total:raise ValueError("Invalid macro training budget")
     by_task={t.id:t for t in tasks}
@@ -154,7 +165,7 @@ def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=
         # Reconstruct the optimizer and policy exactly from immutable original
         # source trajectories, native audits and gradient records; no vendor calls.
         for i in range(start):
-            _episode(saved,job,i,by_task[job["schedule"][i]],agent,dest/f"episode_{i:06d}",acceptance,run=False)
+            _episode(saved,job,i,by_task[job["schedule"][i]],agent,dest/f"episode_{i:06d}",acceptance,run=False,collector=collected)
         if authorize is not None:
             if not resume:
                 dest.mkdir(parents=True,exist_ok=False);_write_json_new(dest/"job.json",meta)
@@ -171,6 +182,9 @@ def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=
         if (any(manifest.get(k)!=v for k,v in provenance.items()) or _policy_digest(frozen)!=final
                 or manifest["online_updates"]!=agent.updates or agent.updates!=total*agent.ppo_epochs):
             raise ValueError("Final macro checkpoint differs from exact audited optimizer replay")
+        if collector is not None:
+            if len(collected)!=total:raise ValueError("Incomplete audited supervised corpus")
+            collector.extend(collected)
         return {"status":"AUDITED_COMPLETE","job":job["id"],"native_calls":total,
                 "checkpoint":str(checkpoint),"policy_sha256":final,"native_calls_by_audit":0}
 
@@ -184,5 +198,5 @@ def train(saved,tasks,job,source_job,root,acceptance,authorize,*,resume=False,se
     return result
 
 
-def audit(saved,tasks,job,source_job,root,acceptance):
-    return _process(saved,tasks,job,source_job,root/job["id"],acceptance)
+def audit(saved,tasks,job,source_job,root,acceptance,*,collector=None):
+    return _process(saved,tasks,job,source_job,root/job["id"],acceptance,collector=collector)

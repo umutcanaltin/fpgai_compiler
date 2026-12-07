@@ -14,7 +14,8 @@ from ..environments.hardware_gym import _validated_native_result
 from ..environments.hardware_space import COMPUTE_KINDS
 from ..infrastructure.hardware_native import execute_native_case, audit_native_case, planned_case
 from ..evaluation.hardware_warm_start import (source_initialize, coordinate_refinement, frozen_refinement,
-    bottleneck_refinement, COLD_ARMS, MACRO_ARMS, BOTTLENECK_ARMS)
+    bottleneck_refinement, random_source_pool, COLD_ARMS, MACRO_ARMS, BOTTLENECK_ARMS, POOL_ARMS)
+from ..evaluation.hardware_qor_surrogate import fit as fit_surrogate, score as surrogate_score, model_digest as surrogate_digest
 from ..evaluation.hardware_statistics import paired_budget_rows, summarize_budget
 from ..evaluation.hardware_extended_efficiency import extended_efficiency_rows, summarize_extended_efficiency, amortization_rows
 from ..evaluation.hardware_search_efficiency import efficiency_rows, summarize_efficiency, TARGET_FACTORS
@@ -77,7 +78,7 @@ def _agent(saved,tasks,job,source_job,macro_checkpoint=None):
     return agent,{"initial_policy_sha256":initial,"frozen_policy_sha256":_policy_digest(agent),"checkpoint_manifest":manifest}
 
 
-def _episode(saved,job,task,agent,root,*,run,acceptance,calls):
+def _episode(saved,job,task,agent,root,*,run,acceptance,calls,surrogate=None):
     opts=saved["options"]
     env=_environment(task,root=root/"source_only",calls_per_episode=calls,native=False,
         vitis=opts["vitis"],timeout=opts["timeout"],clock_regime="search",
@@ -89,15 +90,29 @@ def _episode(saved,job,task,agent,root,*,run,acceptance,calls):
         obs,_=env.reset(seed=seed)
         frozen=_policy_digest(agent)
         depth=min(32,max(4,2*sum(op.kind in COMPUTE_KINDS for op in env.initial.model.operators)))
+        pool_receipt=None
         if job["arm"] in COLD_ARMS:
             state,trace=env.initial,[]
+        elif job["arm"] in POOL_ARMS:
+            pool_seed=int.from_bytes(sha256(f"{job['seed']}:{task.id}:source_pool".encode()).digest()[:8],"big")
+            pool=random_source_pool(env,edits=depth,seed=pool_seed)
+            if job["arm"]=="surrogate_init_search":
+                if surrogate is None:raise ValueError("Missing audited supervised model")
+                model,identity=surrogate
+                scores=[surrogate_score(model,v[2],opts["reward_reference_ns"]) for v in pool]
+                chosen=max(range(len(pool)),key=lambda i:(scores[i]["ranking_utility"],-i))
+                if surrogate_digest(model)!=identity["weights_sha256"]:raise ValueError("Supervised model changed during inference")
+            else:scores=[None]*len(pool);chosen=0
+            state,trace,_=pool[chosen];env.current=state
+            pool_receipt={"pool_seed":pool_seed,"selected_index":chosen,"candidates":[{"state_sha256":v[0].state_sha256,
+                "source_edits":v[1],"prediction":scores[i]} for i,v in enumerate(pool)],"native_calls_by_pool":0}
         else:
             state,trace=source_initialize(env,agent,obs,edits=depth)
         initial=_canonical({"schema":SCHEMA,"task_id":task.id,"arm":job["arm"],"initial_state_sha256":env.initial.state_sha256,
             "suggested_state_sha256":state.state_sha256,"suggested_clock_ns":state.clock_ns,
             "suggested_requests":[asdict(x) for x in state.requests],"source_edits":trace,
             "max_source_edits":0 if job["arm"] in COLD_ARMS else depth,"native_calls_before_suggestion":0,
-            "source_legal_not_native_qualified":True})
+            "source_legal_not_native_qualified":True,"source_pool":pool_receipt})
         if run:
             root.mkdir(parents=True,exist_ok=False)
             _write_json_new(root/"initialization.json",initial)
@@ -149,12 +164,15 @@ def _episode(saved,job,task,agent,root,*,run,acceptance,calls):
 
 
 def _job(saved,root,tasks,reg,job,acceptance,source_job,*,run,macro_checkpoint=None,
-         authorize=None,resume=False,segment=None):
+         authorize=None,resume=False,segment=None,surrogate=None):
     dest=root/job["id"]
     if dest.is_symlink():raise ValueError("Unsafe warm-start job root")
     agent,identity=_agent(saved,tasks,job,source_job,macro_checkpoint=macro_checkpoint)
+    if job["arm"]=="surrogate_init_search" and surrogate is None:raise ValueError("Missing supervised training replay")
+    if surrogate is not None and job["arm"]!="surrogate_init_search":raise ValueError("Unexpected surrogate for non-supervised arm")
     meta=_canonical({"schema":SCHEMA,"plan_sha256":_digest(saved),"job":job,"runtime":_runtime_identity(),
-                    "policy":identity,"native_budget":job["native_calls"]})
+                    "policy":identity,"native_budget":job["native_calls"],
+                    "supervised_model":surrogate[1] if surrogate is not None else None})
     ids=job["task_ids"];calls=job["calls_per_task"]
     if job["native_calls"]!=len(ids)*calls:raise ValueError("Warm-start job budget changed")
     if not run or resume:
@@ -177,7 +195,7 @@ def _job(saved,root,tasks,reg,job,acceptance,source_job,*,run,macro_checkpoint=N
     for i,task_id in enumerate(ids[:stop]):
         if (dest/task_id).is_symlink():raise ValueError("Unsafe warm-start episode root")
         rows[task_id]=_episode(saved,job,by_task[task_id],agent,dest/task_id,run=run and i>=start,
-                               acceptance=acceptance,calls=calls)
+                               acceptance=acceptance,calls=calls,surrogate=surrogate)
         if run and i>=start:
             print(json.dumps({"warm_job":job["id"],"completed_tasks":i+1,"total_tasks":len(ids)}),file=sys.stderr,flush=True)
     if completed_task_prefix(dest,ids,calls)!=stop:
@@ -190,13 +208,16 @@ def _acceptance(saved,tasks):
             else verify_smoke_acceptance(saved))
 
 
-def _macro_checkpoints(saved,tasks,reg,root,acceptance,sources):
+def _macro_checkpoints(saved,tasks,reg,root,acceptance,sources,*,supervised_seeds=()):
     from .hardware_macro_training import audit
-    result={}
+    checkpoints={};surrogates={}
     for job in reg["macro_training_jobs"]:
-        receipt=audit(saved,tasks,job,sources[job["seed"]],root,acceptance)
-        result[job["seed"]]=receipt["checkpoint"]
-    return result
+        seed=job["seed"];corpus=[] if seed in supervised_seeds else None
+        receipt=audit(saved,tasks,job,sources[seed],root,acceptance,collector=corpus)
+        checkpoints[seed]=receipt["checkpoint"]
+        if corpus is not None:
+            surrogates[seed]=fit_surrogate(corpus,seed=seed,reference_ns=saved["options"]["reward_reference_ns"])
+    return checkpoints,surrogates
 
 
 def _warm_smoke(saved,tasks,root,smoke_root):
@@ -210,9 +231,10 @@ def _warm_smoke(saved,tasks,root,smoke_root):
         raise ValueError("Full and warm smoke roots must be disjoint")
     acceptance=_acceptance(smoke,smoke_tasks)
     sources={s:_dependencies(smoke,smoke_tasks,s,acceptance) for s in smoke["options"]["seeds"]}
-    checkpoints=_macro_checkpoints(smoke,smoke_tasks,reg,smoke_root,acceptance,sources)
+    checkpoints,surrogates=_macro_checkpoints(smoke,smoke_tasks,reg,smoke_root,acceptance,sources,supervised_seeds=smoke["options"]["seeds"])
     for job in reg["jobs"]:
-        _job(smoke,smoke_root,smoke_tasks,reg,job,acceptance,sources[job["seed"]],run=False,macro_checkpoint=checkpoints[job["seed"]])
+        _job(smoke,smoke_root,smoke_tasks,reg,job,acceptance,sources[job["seed"]],run=False,macro_checkpoint=checkpoints[job["seed"]],
+             surrogate=surrogates.get(job["seed"]) if job["arm"]=="surrogate_init_search" else None)
     return {"root":str(smoke_root),"plan_sha256":_digest(smoke),"native_calls":reg["max_native_calls"]}
 
 
@@ -227,16 +249,17 @@ def run_job(saved,root,ident,authorize,*,smoke_root=None,resume=False,segment=No
     _warm_smoke(saved,tasks,root,smoke_root)
     acceptance=_acceptance(saved,tasks)
     sources={s:_dependencies(saved,tasks,s,acceptance) for s in saved["options"]["seeds"]}
-    checkpoints=_macro_checkpoints(saved,tasks,reg,root,acceptance,sources)
-    source_job=sources[job["seed"]]
+    checkpoints,surrogates=_macro_checkpoints(saved,tasks,reg,root,acceptance,sources,
+        supervised_seeds=[job["seed"]] if job["arm"]=="surrogate_init_search" else ())
+    source_job=sources[job["seed"]];surrogate=surrogates.get(job["seed"])
     with exclusive_job(root,ident):
         rows=_job(saved,root,tasks,reg,job,acceptance,source_job,run=True,macro_checkpoint=checkpoints[job["seed"]],
-                  authorize=authorize,resume=resume,segment=segment)
+                  authorize=authorize,resume=resume,segment=segment,surrogate=surrogate)
         completed=sum(map(len,rows.values()))
         if completed<job["native_calls"]:
             return {"status":"PAUSED_AT_COMPLETED_TASK_BOUNDARY","job":ident,"original_native_calls":completed,
                     "remaining_native_calls":job["native_calls"]-completed}
-        replay=_job(saved,root,tasks,reg,job,acceptance,source_job,run=False,macro_checkpoint=checkpoints[job["seed"]])
+        replay=_job(saved,root,tasks,reg,job,acceptance,source_job,run=False,macro_checkpoint=checkpoints[job["seed"]],surrogate=surrogate)
         if rows!=replay:raise ValueError("Warm-start job independent replay differs")
         return {"status":"AUDITED_COMPLETE","job":ident,"original_native_calls":completed}
 
@@ -257,17 +280,31 @@ def report(saved,root,output,*,smoke_root=None):
     root,tasks,reg=_registration(saved,root);acceptance=_acceptance(saved,tasks)
     smoke_receipt=_warm_smoke(saved,tasks,root,smoke_root)
     sources={s:_dependencies(saved,tasks,s,acceptance) for s in saved["options"]["seeds"]}
-    checkpoints=_macro_checkpoints(saved,tasks,reg,root,acceptance,sources)
+    checkpoints,surrogates=_macro_checkpoints(saved,tasks,reg,root,acceptance,sources,supervised_seeds=saved["options"]["seeds"])
     runs={}
     for job in reg["jobs"]:
-        runs[job["id"]]=_job(saved,root,tasks,reg,job,acceptance,sources[job["seed"]],run=False,macro_checkpoint=checkpoints[job["seed"]])
+        runs[job["id"]]=_job(saved,root,tasks,reg,job,acceptance,sources[job["seed"]],run=False,macro_checkpoint=checkpoints[job["seed"]],
+            surrogate=surrogates.get(job["seed"]) if job["arm"]=="surrogate_init_search" else None)
+    # Both source-pool arms must see the same candidates before native feedback.
+    pool_rows=[]
+    for seed in saved["options"]["seeds"]:
+        for task_id in reg["jobs"][0]["task_ids"]:
+            a=_json(root/f"s{seed}_random_pool_init_search"/task_id/"initialization.json")["source_pool"]
+            b=_json(root/f"s{seed}_surrogate_init_search"/task_id/"initialization.json")["source_pool"]
+            def identities(pool):return [(x["state_sha256"],x["source_edits"]) for x in pool["candidates"]]
+            if a["pool_seed"]!=b["pool_seed"] or identities(a)!=identities(b) or a["selected_index"]!=0:
+                raise ValueError("Random and supervised arms received different source pools")
+            pool_rows.append({"seed":seed,"task_id":task_id,"candidate_count":len(a["candidates"]),
+                "distinct_states":len({x["state_sha256"] for x in a["candidates"]}),"surrogate_selected_index":b["selected_index"]})
     curves=[];eff=[];summaries=[];extended=[];equal_summary=[];strata_summary=[]
     calls=reg["calls_per_task"];long_calls=reg["extended_cold_calls_per_task"]
     contrasts=[("cold_search",arm) for arm in ("untrained_init_search","trained_init_search","trained_init_policy","macro_trained_init_search","cold_bottleneck")]
     contrasts.extend([("untrained_init_search","trained_init_search"),("untrained_init_search","macro_trained_init_search"),
                       ("trained_init_policy","trained_init_search"),("trained_init_search","macro_trained_init_search"),
                       ("cold_bottleneck","untrained_init_bottleneck"),("cold_bottleneck","macro_trained_init_bottleneck"),
-                      ("untrained_init_bottleneck","macro_trained_init_bottleneck"),("macro_trained_init_search","macro_trained_init_bottleneck")])
+                      ("untrained_init_bottleneck","macro_trained_init_bottleneck"),("macro_trained_init_search","macro_trained_init_bottleneck"),
+                      ("cold_search","random_pool_init_search"),("cold_search","surrogate_init_search"),
+                      ("random_pool_init_search","surrogate_init_search"),("surrogate_init_search","macro_trained_init_search")])
     for seed in saved["options"]["seeds"]:
         for baseline,candidate in contrasts:
             a,b=(runs[f"s{seed}_{arm}"] for arm in (baseline,candidate))
@@ -304,7 +341,9 @@ def report(saved,root,output,*,smoke_root=None):
         inc_trials=_read_jsonl(Path(incremental["root"])/"trials.jsonl")
         macro_trials=[{"native_case":str(root/train_job["id"]/f"episode_{i:06d}"/"case")} for i in range(train_job["native_calls"])]
         training_costs.extend([{"seed":seed,"kind":"incremental","native_calls":len(inc_trials),"vendor_seconds":_vendor_seconds(inc_trials)},
-            {"seed":seed,"kind":"macro","native_calls":len(macro_trials),"vendor_seconds":_vendor_seconds(macro_trials)}])
+            {"seed":seed,"kind":"macro","native_calls":len(macro_trials),"vendor_seconds":_vendor_seconds(macro_trials)},
+            {"seed":seed,"kind":"supervised_shared_macro_labels","native_calls":len(macro_trials),"vendor_seconds":_vendor_seconds(macro_trials),
+             "additional_native_calls":0,"not_additive_to_macro_budget":True,**surrogates[seed][1]}])
     amortization=amortization_rows(extended,training_costs,expected_seeds=seeds,expected_tasks=tasks_ids)
     eff=efficiency_rows(curves,calls=reg["calls_per_task"])
     for baseline,candidate in sorted({(x["baseline"],x["candidate"]) for x in eff}):
@@ -325,10 +364,12 @@ def report(saved,root,output,*,smoke_root=None):
     _csv(output/"extended_budget_summary.csv",extended_summary)
     _csv(output/"training_costs.csv",training_costs)
     _csv(output/"training_amortization.csv",amortization)
+    _csv(output/"source_candidate_pools.csv",pool_rows)
     result={"schema":SCHEMA,"complete_matched_cohort":True,"original_native_calls":reg["max_native_calls"],
             "native_calls_by_report":0,"macro_training_native_calls":reg["macro_training_native_calls"],
             "evaluation_native_calls":reg["evaluation_native_calls"],"endpoints":summaries,"split":reg["split"],
             "extended_budget_endpoints":extended_summary,"training_amortization":amortization,
+            "supervised_training_receipts":[{"seed":seed,**surrogates[seed][1]} for seed in seeds],
             "equal_budget_primary_endpoints":[r for r in equal_summary if r["primary"]],
             "warm_smoke_acceptance":smoke_receipt,"global_optimum_claimed":False}
     _write_json_new(output/"summary.json",result);return result

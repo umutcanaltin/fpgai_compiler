@@ -78,7 +78,8 @@ def amortization_rows(rows,training_costs,*,expected_seeds,expected_tasks):
     if len(lookup)!=len(training_costs):raise ValueError("Duplicate training cost")
     result=[]
     for baseline,candidate,factor in sorted({(r["baseline"],r["candidate"],r["target_factor"]) for r in rows}):
-        kind="macro" if candidate.startswith("macro_trained_") else "incremental" if candidate.startswith("trained_") else None
+        kind=("macro" if candidate.startswith("macro_trained_") else "incremental" if candidate.startswith("trained_")
+              else "supervised_shared_macro_labels" if candidate=="surrogate_init_search" else None)
         if kind is None:continue
         matched=[r for r in rows if (r["baseline"],r["candidate"],r["target_factor"])==(baseline,candidate,factor)]
         _complete(matched,expected_seeds,expected_tasks)

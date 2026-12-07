@@ -4,7 +4,9 @@ import numpy as np
 from ..clock_actions import normalize_clock_period_ns
 
 ARMS=("cold_search","untrained_init_search","trained_init_search","trained_init_policy","macro_trained_init_search",
-      "cold_bottleneck","untrained_init_bottleneck","macro_trained_init_bottleneck")
+      "cold_bottleneck","untrained_init_bottleneck","macro_trained_init_bottleneck",
+      "random_pool_init_search","surrogate_init_search")
+POOL_ARMS=frozenset(("random_pool_init_search","surrogate_init_search"))
 COLD_ARMS=frozenset(("cold_search","cold_bottleneck"))
 MACRO_ARMS=frozenset(("macro_trained_init_search","macro_trained_init_bottleneck"))
 BOTTLENECK_ARMS=frozenset(("cold_bottleneck","untrained_init_bottleneck","macro_trained_init_bottleneck"))
@@ -44,6 +46,9 @@ def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, cal
             "extended_reference_is_offline_not_global_optimum":True,
             "primary_hybrid_contrasts":[["cold_search","macro_trained_init_search"],["cold_bottleneck","macro_trained_init_bottleneck"]],
             "informed_control_is_not_external_AutoDSE":True,
+            "supervised_control":{"training_labels":"same_seed_audited_macro_training_cases","additional_native_training_calls":0,
+                "candidate_pool_size":8,"epochs":12,"batch_size":16,"hidden":64,
+                "same_random_pool_control":True,"no_test_updates":True,"not_external_HARP_or_Active_CEM":True},
             "first_candidate_counts_as_native_call":True,"calls_per_task":calls,
             "jobs":jobs,"max_native_calls":training+evaluation,
             "existing_incremental_ppo_separate":True,"global_optimum_claimed":False}
@@ -92,6 +97,33 @@ def source_initialize(env, agent, observation, *, edits):
     if env.calls or env.history or env.last_audit is not None or env.visited:
         raise RuntimeError("Source initializer unexpectedly altered native feedback")
     return env.current,trace
+
+
+def random_source_pool(env,*,edits,seed,pool_size=8):
+    """Generate bounded complete candidate states without HLS or policy weights."""
+    if type(edits) is not int or not 1<=edits<=MAX_INITIAL_EDITS or type(pool_size) is not int or not 1<=pool_size<=8:
+        raise ValueError("Invalid source pool bounds")
+    if env.calls or env.history or env.last_audit is not None or env.visited:
+        raise ValueError("Source pool requires fresh source-only observation")
+    from .hardware_qor_surrogate import snapshot
+    rng=np.random.default_rng(seed);pool=[]
+    for _ in range(pool_size):
+        env.current=env.initial;obs=env._observation()
+        seen={env.current.state_sha256};trace=[]
+        for _ in range(edits):
+            allowed=np.flatnonzero(obs["action_mask"]);allowed=allowed[allowed!=0]
+            if not len(allowed):break
+            low,high=map(float,obs["clock_bounds_ns"])
+            proposals=((int(rng.choice(allowed)),normalize_clock_period_ns(float(rng.uniform(low,high)),decimals=2))
+                       for _ in range(MAX_PROPOSALS))
+            pair=_novel(env,proposals,seen,architecture_only=True)
+            if pair is None:break
+            state,row=pair;trace.append(row);seen.add(state.state_sha256)
+            env.current=state;obs=env._observation()
+        pool.append((env.current,trace,snapshot(obs)))
+    if env.calls or env.history or env.last_audit is not None or env.visited:
+        raise RuntimeError("Source pool consumed native feedback")
+    return pool
 
 
 def coordinate_refinement(env, observation, rng):
