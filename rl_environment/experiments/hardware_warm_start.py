@@ -18,6 +18,7 @@ from ..evaluation.hardware_warm_start import (source_initialize, coordinate_refi
 from ..evaluation.hardware_statistics import paired_budget_rows, summarize_budget
 from ..evaluation.hardware_extended_efficiency import extended_efficiency_rows, summarize_extended_efficiency, amortization_rows
 from ..evaluation.hardware_search_efficiency import efficiency_rows, summarize_efficiency, TARGET_FACTORS
+from .hardware_warm_recovery import exclusive_job, completed_task_prefix, authorized_task_segment
 from .hardware_report import _csv, _vendor_seconds
 from ..reward import hardware_trial_reward
 
@@ -41,7 +42,7 @@ def _registration(saved, root):
     reg=saved["registered_warm_start"]
     if not reg["enabled"]:raise ValueError("Warm start requires registered learned-clock latency study")
     root=Path(root).expanduser().absolute()
-    if root.is_symlink() or root.resolve().is_relative_to(Path(saved["root"]).resolve()):
+    if root.is_symlink() or root.resolve().is_relative_to(Path(saved["root"]).resolve()) or Path(saved["root"]).resolve().is_relative_to(root.resolve()):
         raise ValueError("Warm-start root must be outside immutable main native study")
     return root,tasks,reg
 
@@ -147,22 +148,39 @@ def _episode(saved,job,task,agent,root,*,run,acceptance,calls):
     finally:env.close()
 
 
-def _job(saved,root,tasks,reg,job,acceptance,source_job,*,run,macro_checkpoint=None):
+def _job(saved,root,tasks,reg,job,acceptance,source_job,*,run,macro_checkpoint=None,
+         authorize=None,resume=False,segment=None):
     dest=root/job["id"]
     if dest.is_symlink():raise ValueError("Unsafe warm-start job root")
     agent,identity=_agent(saved,tasks,job,source_job,macro_checkpoint=macro_checkpoint)
     meta=_canonical({"schema":SCHEMA,"plan_sha256":_digest(saved),"job":job,"runtime":_runtime_identity(),
                     "policy":identity,"native_budget":job["native_calls"]})
+    ids=job["task_ids"];calls=job["calls_per_task"]
+    if job["native_calls"]!=len(ids)*calls:raise ValueError("Warm-start job budget changed")
+    if not run or resume:
+        if _json(dest/"job.json")!=meta:raise ValueError("Warm-start original job provenance changed")
+        start=completed_task_prefix(dest,ids,calls)
+    else:
+        if dest.exists() or dest.is_symlink():raise FileExistsError("Original warm job already exists")
+        start=0
     if run:
-        dest.mkdir(parents=True,exist_ok=False)
-        _write_json_new(dest/"job.json",meta)
-    elif _json(dest/"job.json")!=meta:raise ValueError("Warm-start original job provenance changed")
+        stop=authorized_task_segment(len(ids),start,calls,authorize,segment)
+        _check_full_launch(acceptance,vitis=saved["options"]["vitis"],root=dest,calls=authorize)
+        if not resume:
+            dest.mkdir(parents=True,exist_ok=False)
+            _write_json_new(dest/"job.json",meta)
+    else:
+        if start!=len(ids):raise ValueError("Warm-start job not independently complete")
+        stop=start
     by_task={t.id:t for t in tasks};rows={}
-    for task_id in job["task_ids"]:
+    # Reconstruct each original source and native case before any new work.
+    for i,task_id in enumerate(ids[:stop]):
         if (dest/task_id).is_symlink():raise ValueError("Unsafe warm-start episode root")
-        rows[task_id]=_episode(saved,job,by_task[task_id],agent,dest/task_id,run=run,
-                               acceptance=acceptance,calls=job["calls_per_task"])
-    if set(p.name for p in dest.iterdir())!={"job.json",*job["task_ids"]}:
+        rows[task_id]=_episode(saved,job,by_task[task_id],agent,dest/task_id,run=run and i>=start,
+                               acceptance=acceptance,calls=calls)
+        if run and i>=start:
+            print(json.dumps({"warm_job":job["id"],"completed_tasks":i+1,"total_tasks":len(ids)}),file=sys.stderr,flush=True)
+    if completed_task_prefix(dest,ids,calls)!=stop:
         raise ValueError("Unexpected warm-start job artifacts")
     return rows
 
@@ -198,22 +216,29 @@ def _warm_smoke(saved,tasks,root,smoke_root):
     return {"root":str(smoke_root),"plan_sha256":_digest(smoke),"native_calls":reg["max_native_calls"]}
 
 
-def run_job(saved,root,ident,authorize,*,smoke_root=None):
+def run_job(saved,root,ident,authorize,*,smoke_root=None,resume=False,segment=None):
     root,tasks,reg=_registration(saved,root)
     job=next((x for x in reg["jobs"] if x["id"]==ident),None)
-    if job is None or type(authorize) is not int or authorize!=job["native_calls"]:
+    if job is None or type(authorize) is not int or authorize<=0 or type(resume) is not bool:
         raise ValueError("Exact registered warm-start job budget required")
-    if (root/ident).exists() or (root/ident).is_symlink():raise FileExistsError("Warm-start job already attempted; no retry")
+    if not resume:
+        authorized_task_segment(len(job["task_ids"]),0,job["calls_per_task"],authorize,segment)
+        if (root/ident).exists() or (root/ident).is_symlink():raise FileExistsError("Warm-start job already attempted; explicit resume required")
     _warm_smoke(saved,tasks,root,smoke_root)
     acceptance=_acceptance(saved,tasks)
     sources={s:_dependencies(saved,tasks,s,acceptance) for s in saved["options"]["seeds"]}
     checkpoints=_macro_checkpoints(saved,tasks,reg,root,acceptance,sources)
     source_job=sources[job["seed"]]
-    _check_full_launch(acceptance,vitis=saved["options"]["vitis"],root=root/ident,calls=authorize)
-    rows=_job(saved,root,tasks,reg,job,acceptance,source_job,run=True,macro_checkpoint=checkpoints[job["seed"]])
-    replay=_job(saved,root,tasks,reg,job,acceptance,source_job,run=False,macro_checkpoint=checkpoints[job["seed"]])
-    if rows!=replay:raise ValueError("Warm-start job independent replay differs")
-    return {"status":"AUDITED_COMPLETE","job":ident,"original_native_calls":sum(map(len,rows.values()))}
+    with exclusive_job(root,ident):
+        rows=_job(saved,root,tasks,reg,job,acceptance,source_job,run=True,macro_checkpoint=checkpoints[job["seed"]],
+                  authorize=authorize,resume=resume,segment=segment)
+        completed=sum(map(len,rows.values()))
+        if completed<job["native_calls"]:
+            return {"status":"PAUSED_AT_COMPLETED_TASK_BOUNDARY","job":ident,"original_native_calls":completed,
+                    "remaining_native_calls":job["native_calls"]-completed}
+        replay=_job(saved,root,tasks,reg,job,acceptance,source_job,run=False,macro_checkpoint=checkpoints[job["seed"]])
+        if rows!=replay:raise ValueError("Warm-start job independent replay differs")
+        return {"status":"AUDITED_COMPLETE","job":ident,"original_native_calls":completed}
 
 
 def run_macro_training(saved,root,ident,authorize,*,smoke_root=None,resume=False,segment=None):
@@ -224,7 +249,8 @@ def run_macro_training(saved,root,ident,authorize,*,smoke_root=None,resume=False
     _warm_smoke(saved,tasks,root,smoke_root)
     acceptance=_acceptance(saved,tasks)
     source=_dependencies(saved,tasks,job["seed"],acceptance)
-    return train(saved,tasks,job,source,root,acceptance,authorize,resume=resume,segment=segment)
+    with exclusive_job(root,ident):
+        return train(saved,tasks,job,source,root,acceptance,authorize,resume=resume,segment=segment)
 
 
 def report(saved,root,output,*,smoke_root=None):
@@ -308,25 +334,43 @@ def report(saved,root,output,*,smoke_root=None):
     _write_json_new(output/"summary.json",result);return result
 
 
+def _status_row(root,job,*,training):
+    dest=root/job["id"]
+    if not dest.exists() and not dest.is_symlink():
+        return {**job,"status":"FRESH","remaining_native_calls":job["native_calls"]}
+    try:
+        if training:
+            from .hardware_macro_training import _prefix
+            n=_prefix(dest,job["native_calls"]);done=n
+        else:
+            n=completed_task_prefix(dest,job["task_ids"],job["calls_per_task"])
+            done=n*job["calls_per_task"]
+        return {**job,"status":"COMPLETE_INVENTORY_REQUIRES_AUDIT" if done==job["native_calls"] else "PREFIX_REQUIRES_AUDIT",
+                "completed_native_call_inventory":done,"remaining_native_calls":job["native_calls"]-done}
+    except (ValueError,OSError) as exc:
+        return {**job,"status":"BLOCKED_PARTIAL_OR_UNSAFE","reason":str(exc),"remaining_native_calls":None}
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--plan-file",required=True);p.add_argument("--root",required=True)
     modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--status",action="store_true");modes.add_argument("--run-job");modes.add_argument("--run-macro-training");modes.add_argument("--report")
-    p.add_argument("--authorize-calls",type=int);p.add_argument("--smoke-root");p.add_argument("--resume",action="store_true");p.add_argument("--stop-after-episodes",type=int);a=p.parse_args(argv)
+    p.add_argument("--authorize-calls",type=int);p.add_argument("--smoke-root");p.add_argument("--resume",action="store_true");p.add_argument("--stop-after-episodes",type=int);p.add_argument("--stop-after-tasks",type=int);a=p.parse_args(argv)
     try:
         saved=_json(a.plan_file)
-        if (a.resume or a.stop_after_episodes is not None) and not a.run_macro_training:
-            raise ValueError("Resume/segment options are only for registered macro training")
+        if (a.resume and not (a.run_macro_training or a.run_job)) or (a.stop_after_episodes is not None and not a.run_macro_training) or (a.stop_after_tasks is not None and not a.run_job):
+            raise ValueError("Resume and segment options must match original training/evaluation job")
         if a.run_macro_training:
             if a.authorize_calls is None:raise ValueError("Explicit macro native authorization required")
             result=run_macro_training(saved,a.root,a.run_macro_training,a.authorize_calls,smoke_root=a.smoke_root,resume=a.resume,segment=a.stop_after_episodes)
-        elif a.run_job:result=run_job(saved,a.root,a.run_job,a.authorize_calls,smoke_root=a.smoke_root)
+        elif a.run_job:result=run_job(saved,a.root,a.run_job,a.authorize_calls,smoke_root=a.smoke_root,resume=a.resume,segment=a.stop_after_tasks)
         else:
             if a.authorize_calls is not None:raise ValueError("Status/report authorizes zero vendor calls")
             if a.report:result=report(saved,a.root,a.report,smoke_root=a.smoke_root)
             else:
                 root,_,reg=_registration(saved,a.root)
-                result={"registration":reg,"jobs":[{**j,"status":"ATTEMPTED_REQUIRES_AUDIT" if (root/j["id"]).exists() else "FRESH"} for j in (*reg["macro_training_jobs"],*reg["jobs"])],
-                        "native_calls_by_status":0}
+                result={"registration":reg,"jobs":[*(_status_row(root,j,training=True) for j in reg["macro_training_jobs"]),
+                                                          *(_status_row(root,j,training=False) for j in reg["jobs"])],
+                        "native_calls_by_status":0,"inventory_is_not_independent_audit":True}
         print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
     except (OSError,ValueError,TypeError,KeyError,RuntimeError) as e:
         print(f"Warm-start study stopped: {e}",file=sys.stderr);return 2
