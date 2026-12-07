@@ -28,6 +28,7 @@ def architecture_row(job,task_id,initial,rows,*,vendor_seconds):
         "best_hls_cycles":b["native_audit"]["hls_worst_case_cycles"] if b else None,
         "best_resources":b["native_audit"]["original_hls_resource_consumed"] if b else None,
         "initial_requests":initial["suggested_requests"],"initial_source_edits_all_candidates":source_edits,
+        "initializer_termination":initial.get("initializer_termination"),
         "recorded_source_proposal_count_lower_bound":proposal_lower_bound,
         "recorded_vendor_seconds":vendor_seconds,"requested_clock_not_routed_fmax":True,
         "vendor_seconds_exclude_source_policy_and_audit":True}

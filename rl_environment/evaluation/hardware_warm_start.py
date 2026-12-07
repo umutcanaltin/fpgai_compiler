@@ -3,6 +3,7 @@ from dataclasses import asdict, replace
 import numpy as np
 from ..clock_actions import normalize_clock_period_ns
 from .hardware_clock_refinement import clock_candidates, is_clock_slot
+from .hardware_initializer_termination import stop_state, termination_summary
 
 ARMS=("cold_search","untrained_init_search","trained_init_search","trained_init_policy","macro_trained_init_search",
       "cold_bottleneck","untrained_init_bottleneck","macro_trained_init_bottleneck",
@@ -69,7 +70,11 @@ def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, cal
                 "secondary_contrasts":[["macro_no_message_passing_search","macro_trained_init_search"],["macro_no_contract_features_search","macro_trained_init_search"]],
                 "same_coordinate_refinement":True,"history_ablation_not_informative_before_first_native_feedback":True},
             "requires_separate_warm_smoke":enabled and profile=="full",
-            "source_initializer_edits":"min(32,max(4,2*compute_operator_count))",
+            "source_initializer_edits":"maximum_min(32,max(4,2*compute_operator_count))",
+            "source_initializer_termination":{"action_zero":"stop_with_conditional_clock_in_initializer_only",
+                "zero_architecture_edits_permitted":True,"sampled_stop_in_joint_likelihood":True,
+                "same_clock_stop_is_legal":True,"random_pool_uses_fixed_upper_horizon":True,
+                "ordinary_native_action_zero_remains_clock_only":True},
             "initializer_architecture_edits_only_with_joint_clock":True,
             "initializer_native_feedback":False,"initializer_policy_updates":False,
             "refinement":"incumbent_coordinate_random_or_audited_bottleneck_same_seed_and_rule",
@@ -111,7 +116,7 @@ def _novel(env, proposals, seen, *, architecture_only=False):
     return None
 
 
-def source_initialize(env, agent, observation, *, edits):
+def source_initialize(env, agent, observation, *, edits, allow_stop=False):
     """No step(), vendor call, reward or policy update during initialization.
 
     Source-only temporary visits are separate from synthesized-state visits.
@@ -123,11 +128,27 @@ def source_initialize(env, agent, observation, *, edits):
         raise ValueError("Initializer requires fresh source-only observation")
     seen={env.current.state_sha256}; trace=[]
     for _ in range(edits):
-        next_pair=_novel(env,agent.ranked_frozen_actions(observation),seen,architecture_only=True)
+        ranked=agent.ranked_frozen_actions(observation)
+        if allow_stop:
+            next_pair=None
+            for rank,action in enumerate(ranked,1):
+                if rank>MAX_PROPOSALS:break
+                if int(action[0])==0:
+                    state=stop_state(env,observation,action)
+                    next_pair=(state,{**_entry(env,action,state,rank),"source_termination":True})
+                    break
+                pair=_novel(env,(action,),seen,architecture_only=True)
+                if pair is not None:
+                    state,row=pair
+                    next_pair=(state,{**row,"proposal_rank":rank,"source_termination":False})
+                    break
+        else:
+            next_pair=_novel(env,ranked,seen,architecture_only=True)
         if next_pair is None:break
         state,row=next_pair
         trace.append(row);seen.add(state.state_sha256)
         env.current=state
+        if row.get("source_termination"):break
         observation=env._observation()
     if env.calls or env.history or env.last_audit is not None or env.visited:
         raise RuntimeError("Source initializer unexpectedly altered native feedback")
@@ -246,7 +267,7 @@ def frozen_refinement(env, observation, agent):
     return result
 
 
-def sampled_source_initialize(env, agent, observation, *, edits):
+def sampled_source_initialize(env, agent, observation, *, edits, allow_stop=False):
     """Sample a complete source-only macro-action for terminal native PPO.
 
     Retain the joint likelihood of every original draw (including rejected
@@ -273,8 +294,10 @@ def sampled_source_initialize(env, agent, observation, *, edits):
                  "clock_ns":float(action[1]),"clock_latent":float(raw.item()) if raw is not None else None,
                  "before_state_sha256":env.current.state_sha256,
                  "source_action":asdict(env.offers[int(action[0])]) if env.offers[int(action[0])] is not None else None}
-            state=None;reason=None
-            if int(action[0])==0:
+            state=None;reason=None;terminal=False
+            if int(action[0])==0 and allow_stop:
+                state=stop_state(env,observation,action);terminal=True
+            elif int(action[0])==0:
                 reason="clock_only_not_initializer_edit"
             else:
                 try:state=env.preview_action(action)
@@ -284,7 +307,7 @@ def sampled_source_initialize(env, agent, observation, *, edits):
                     reason="non_novel_source_proposal"
                 if state is not None and state.state_sha256 in seen:
                     state=None;reason="source_only_visited"
-            row.update({"accepted":state is not None,"rejection_reason":reason,
+            row.update({"accepted":state is not None,"rejection_reason":reason,"source_termination":terminal,
                         "after_state_sha256":state.state_sha256 if state is not None else None})
             draws.append(row)
             if state is None:continue
@@ -292,8 +315,10 @@ def sampled_source_initialize(env, agent, observation, *, edits):
             accepted=True;break
         if not accepted:
             raise RuntimeError("Sampled macro exhausted source proposals; no native evaluation or update authorized")
+        if terminal:break
     if env.calls or env.history or env.last_audit is not None or env.visited:
         raise RuntimeError("Sampled macro unexpectedly consumed native feedback")
+    if allow_stop:termination_summary(draws,edits,require_complete=True)
     final=tapes[-1]
     macro=replace(final,log_probability=sum((x.log_probability for x in tapes)),
                   entropy=sum((x.entropy for x in tapes)),value=tapes[0].value,

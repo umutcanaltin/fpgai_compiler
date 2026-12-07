@@ -17,6 +17,7 @@ from ..infrastructure.hardware_native import execute_native_case, audit_native_c
 from ..evaluation.hardware_warm_start import (source_initialize, coordinate_refinement, frozen_refinement,
     bottleneck_refinement, random_source_pool, COLD_ARMS, MACRO_ARMS, BOTTLENECK_ARMS, POOL_ARMS,
     macro_variant_for_arm, macro_representation, architecture_key, adaptive_clock_refinement)
+from ..evaluation.hardware_initializer_termination import termination_summary
 from ..evaluation.hardware_qor_surrogate import fit as fit_surrogate, score as surrogate_score, model_digest as surrogate_digest
 from ..evaluation.hardware_statistics import paired_budget_rows, summarize_budget
 from ..evaluation.hardware_extended_efficiency import extended_efficiency_rows, summarize_extended_efficiency, amortization_rows
@@ -111,12 +112,13 @@ def _episode(saved,job,task,agent,root,*,run,acceptance,calls,surrogate=None):
             pool_receipt={"pool_seed":pool_seed,"selected_index":chosen,"candidates":[{"state_sha256":v[0].state_sha256,
                 "source_edits":v[1],"prediction":scores[i]} for i,v in enumerate(pool)],"native_calls_by_pool":0}
         else:
-            state,trace=source_initialize(env,agent,obs,edits=depth)
+            state,trace=source_initialize(env,agent,obs,edits=depth,allow_stop=True)
         initial=_canonical({"schema":SCHEMA,"task_id":task.id,"arm":job["arm"],"initial_state_sha256":env.initial.state_sha256,
             "suggested_state_sha256":state.state_sha256,"suggested_clock_ns":state.clock_ns,
             "suggested_requests":[asdict(x) for x in state.requests],"source_edits":trace,
             "max_source_edits":0 if job["arm"] in COLD_ARMS else depth,"native_calls_before_suggestion":0,
-            "source_legal_not_native_qualified":True,"source_pool":pool_receipt})
+            "source_legal_not_native_qualified":True,"source_pool":pool_receipt,
+            "initializer_termination":termination_summary(trace,depth,require_complete=False) if job["arm"] not in COLD_ARMS|POOL_ARMS else None})
         if run:
             root.mkdir(parents=True,exist_ok=False)
             _write_json_new(root/"initialization.json",initial)

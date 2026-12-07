@@ -51,7 +51,8 @@ def _episode(saved,job,index,task,agent,dest,acceptance,*,run,collector=None):
         obs,_=env.reset(seed=seed)
         before=_policy_digest(agent)
         depth=min(32,max(4,2*sum(op.kind in COMPUTE_KINDS for op in env.initial.model.operators)))
-        state,trace,tape=sampled_source_initialize(env,agent,obs,edits=depth)
+        from ..evaluation.hardware_initializer_termination import termination_summary
+        state,trace,tape=sampled_source_initialize(env,agent,obs,edits=depth,allow_stop=True)
         source_snapshot=None
         if collector is not None:
             if run:raise ValueError("Supervised corpus collection requires read-only replay")
@@ -61,7 +62,8 @@ def _episode(saved,job,index,task,agent,dest,acceptance,*,run,collector=None):
             "policy_before_sha256":before,"initial_state_sha256":env.initial.state_sha256,
             "candidate_state_sha256":state.state_sha256,"requested_clock_ns":state.clock_ns,
             "requests":[asdict(x) for x in state.requests],"sampled_source_trace":trace,
-            "native_calls_before_candidate":0,"max_source_edits":depth})
+            "native_calls_before_candidate":0,"max_source_edits":depth,
+            "initializer_termination":termination_summary(trace,depth,require_complete=True)})
         if run:
             dest.mkdir(parents=True,exist_ok=False)
             _write_json_new(dest/"initialization.json",initial)

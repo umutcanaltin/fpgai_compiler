@@ -41,7 +41,12 @@ def cohort_projection(measurements,budgets,*,free_bytes,tool):
     groups={}
     for name in sorted(budgets):
         pairs=measurements[name]
-        groups[name]=smoke_projection([p[0] for p in pairs],[p[1] for p in pairs],budgets[name],free_bytes=free_bytes)
+        projected=smoke_projection([p[0] for p in pairs],[p[1] for p in pairs],budgets[name],free_bytes=free_bytes)
+        # The generic cohort may be a registered upper bound, not fresh-only,
+        # and may itself contain Vivado measurements. Avoid inherited labels.
+        for field in ("remaining_fresh_native_calls","excludes_incomplete_job_budget","excludes_python_audits_version_probes_and_physical_tools"):
+            projected.pop(field)
+        groups[name]={**projected,"projected_native_calls":budgets[name]}
     total=sum(budgets.values())
     floor=sum((3*v["smoke_largest_case_bytes"]*budgets[k]+1)//2 for k,v in groups.items())+(1024**3 if total else 0)
     return {"tool":tool,"cohorts":groups,"projected_native_calls":total,

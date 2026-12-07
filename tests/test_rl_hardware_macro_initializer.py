@@ -46,3 +46,13 @@ def test_exhaustion_cannot_authorize_native_label():
     with pytest.raises(RuntimeError,match="no native evaluation"):
         sampled_source_initialize(e,Agent([0]*64),{},edits=1)
     assert e.calls==0 and not e.history
+
+
+def test_sampled_policy_can_stop_early_and_stop_likelihood_is_retained():
+    e=Env()
+    e._observation=lambda:{"action_mask":[1,1],"clock_bounds_ns":[2.,32.]}
+    state,trace,tape=sampled_source_initialize(e,Agent([1,0]),e._observation(),edits=4,allow_stop=True)
+    assert state.state_sha256=="1" and state.clock_ns==8.
+    assert [r["source_termination"] for r in trace]==[False,True]
+    assert tape.log_probability==-3. and tape.value==101. and tape.source_action_index==0
+    assert len(tape.source_macro_prefix_tapes)==1 and e.calls==0
