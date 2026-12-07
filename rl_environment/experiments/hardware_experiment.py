@@ -23,6 +23,7 @@ from ..agents.hardware_algorithms import BASELINE_METHODS, EXTENDED_BASELINES, N
 from ..evaluation.hardware_statistics import analysis_contract
 from ..evaluation.hardware_followup_selection import followup_contract
 from ..evaluation.hardware_search_efficiency import search_efficiency_contract
+from ..evaluation.hardware_warm_start import warm_start_contract
 
 SCHEMA = "fpgai-research/hardware-rl-experiment/v1"
 LEARNED = ("actor_critic", "reinforce", "ppo")
@@ -214,6 +215,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         "workload_provenance_by_task": {t.id: ("trained_mnist" if t.id in application_tasks else "base_catalog") for t in tasks},
         "native_application_classification_accuracy_measured": False,
         "registered_search_efficiency": (search_efficiency_contract() if reward_mode != "dense_frequency" else None),
+        "registered_warm_start": warm_start_contract(profile=profile,clock_regime=clock_regime,reward_mode=reward_mode,seeds=seeds,tasks=tasks,calls=calls),
         "registered_followup": followup_contract(tasks,seeds=seeds,families=families,strata=heldout_strata,
                                                   application_tasks=application_tasks,profile=profile,reward_mode=reward_mode),
         "registered_secondary_pareto": {"objectives": ["qualified_latency_ns", "lut", "ff", "dsp", "bram_18k", "uram"],

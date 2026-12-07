@@ -131,6 +131,7 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
             "full_job_count": len(full["jobs"]), "full_graphs_by_split": full["distinct_graphs_by_split"],
             "separate_reference_native_calls":len(full["registered_followup"]["reference_task_ids"]),
             "separate_max_vivado_calls":full["registered_followup"]["physical_max_vivado_calls"],
+            "separate_warm_start_hls_calls":full["registered_warm_start"]["max_native_calls"],
             "supplemental_studies":supplemental,
             "native_launches_authorized": False,
         })
@@ -242,13 +243,15 @@ def readiness(root):
             or reg["full_calls"]!=plans["full"]["total_native_call_budget"]
             or reg["full_native_calls_by_split"]!=plans["full"]["native_calls_by_split"]
             or reg["separate_reference_native_calls"]!=len(plans["full"]["registered_followup"]["reference_task_ids"])
-            or reg["separate_max_vivado_calls"]!=plans["full"]["registered_followup"]["physical_max_vivado_calls"]):
+            or reg["separate_max_vivado_calls"]!=plans["full"]["registered_followup"]["physical_max_vivado_calls"]
+            or reg["separate_warm_start_hls_calls"]!=plans["full"]["registered_warm_start"]["max_native_calls"]):
             raise ValueError("Original setup main/follow-up budgets differ from pinned plans")
         smoke_status=experiment_status(plans["smoke"])
         full_status=experiment_status(plans["full"])
         row={"clock_regime":regime,"smoke_status":smoke_status,"full_status":full_status,
              "smoke_accepted":False,"capacity_projection":None,
-             "supplemental_status":supplemental_status}
+             "supplemental_status":supplemental_status,
+             "warm_start_registration":plans["full"]["registered_warm_start"]}
         try:
             acceptance=verify_smoke_acceptance(plans["smoke"])
             row["smoke_accepted"]=True

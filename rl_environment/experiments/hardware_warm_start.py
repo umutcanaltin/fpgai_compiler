@@ -1,0 +1,225 @@
+"""Matched heldout warm-start experiments, with exact native budgets and replay."""
+from __future__ import annotations
+import argparse
+from dataclasses import asdict
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+import numpy as np
+from .hardware_experiment import _rebuild, _full_acceptance, _check_full_launch, _case_tool_identity, audit_job
+from .hardware_campaign import _environment, _policy_digest, _runtime_identity, _validate_frozen_checkpoint, _regular_file, _write_json_new
+from ..agents.hardware_algorithms import create_hardware_method
+from ..agents.hardware_agent import torch
+from ..environments.hardware_gym import _validated_native_result
+from ..environments.hardware_space import COMPUTE_KINDS
+from ..infrastructure.hardware_native import execute_native_case, audit_native_case, planned_case
+from ..evaluation.hardware_warm_start import source_initialize, coordinate_refinement, frozen_refinement
+from ..evaluation.hardware_statistics import paired_budget_rows
+from ..evaluation.hardware_search_efficiency import efficiency_rows, summarize_efficiency, TARGET_FACTORS
+from .hardware_report import _csv
+from ..reward import hardware_trial_reward
+
+SCHEMA="fpgai-research/rl-warm-start/v1"
+
+
+def _canonical(value):
+    return json.loads(json.dumps(value,sort_keys=True,allow_nan=False))
+
+
+def _digest(value):
+    return sha256(json.dumps(value,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+
+
+def _json(path):
+    return json.loads(_regular_file(Path(path)).read_text())
+
+
+def _registration(saved, root):
+    tasks=_rebuild(saved)
+    reg=saved["registered_warm_start"]
+    if not reg["enabled"]:raise ValueError("Warm start requires registered full learned-clock latency study")
+    root=Path(root).expanduser().absolute()
+    if root.resolve().is_relative_to(Path(saved["root"]).resolve()):
+        raise ValueError("Warm-start root must be outside immutable main native study")
+    return root,tasks,reg
+
+
+def _dependencies(saved,tasks,seed,acceptance):
+    # All training and validation jobs across seeds must audit before heldout work.
+    for job in saved["jobs"]:
+        if job["plan"]["split"] not in ("train","validation"):continue
+        audit_job(job,tasks)
+        from .hardware_campaign import _read_jsonl
+        if _case_tool_identity(_read_jsonl(Path(job["root"])/"trials.jsonl"))!=acceptance["tool_identity"]:
+            raise ValueError("Warm-start prerequisite vendor identity differs")
+    return next(j for j in saved["jobs"] if j["id"]==f"s{seed}_ppo_test")
+
+
+def _agent(saved,tasks,job,source_job):
+    p=source_job["plan"]
+    agent=create_hardware_method("ppo",seed=job["seed"],hidden=p["hidden"],ppo_epochs=p["ppo_epochs"],ppo_clip=p["ppo_clip"],
+        message_passing=p["message_passing"],use_trial_history=p["trial_history"],use_contract_features=p["contract_features"])
+    initial=_policy_digest(agent)
+    manifest=None
+    if job["arm"].startswith("trained_"):
+        checkpoint=p["checkpoint_loaded_for_frozen_evaluation"]
+        manifest=agent.load_private(checkpoint,load_optimizer=False)
+        _validate_frozen_checkpoint(manifest,plan=p,schedule=[t for t in tasks if t.split=="test"],source_rev=saved["source_revision_sha"])
+        if manifest["initial_policy_sha256"]!=initial or manifest["seed"]!=job["seed"] or manifest["reward_mode"]!=saved["options"]["reward_mode"]:
+            raise ValueError("Warm-start checkpoint initialization/objective mismatch")
+    return agent,{"initial_policy_sha256":initial,"frozen_policy_sha256":_policy_digest(agent),"checkpoint_manifest":manifest}
+
+
+def _episode(saved,job,task,agent,root,*,run,acceptance,calls):
+    opts=saved["options"]
+    env=_environment(task,root=root/"source_only",calls_per_episode=calls,native=False,
+        vitis=opts["vitis"],timeout=opts["timeout"],clock_regime="search",
+        reward_mode=opts["reward_mode"],reward_reference_ns=opts["reward_reference_ns"])
+    try:
+        # Seed is identical across arms for each task. No test-time weight update.
+        seed=int.from_bytes(sha256(f"{job['seed']}:{task.id}".encode()).digest()[:8],"big")
+        rng=np.random.default_rng(seed)
+        obs,_=env.reset(seed=seed)
+        frozen=_policy_digest(agent)
+        depth=min(32,max(4,2*sum(op.kind in COMPUTE_KINDS for op in env.initial.model.operators)))
+        if job["arm"]=="cold_search":
+            state,trace=env.initial,[]
+        else:
+            state,trace=source_initialize(env,agent,obs,edits=depth)
+        initial=_canonical({"schema":SCHEMA,"task_id":task.id,"arm":job["arm"],"initial_state_sha256":env.initial.state_sha256,
+            "suggested_state_sha256":state.state_sha256,"suggested_clock_ns":state.clock_ns,
+            "suggested_requests":[asdict(x) for x in state.requests],"source_edits":trace,
+            "max_source_edits":0 if job["arm"]=="cold_search" else depth,"native_calls_before_suggestion":0,
+            "source_legal_not_native_qualified":True})
+        if run:
+            root.mkdir(parents=True,exist_ok=False)
+            _write_json_new(root/"initialization.json",initial)
+        elif _json(root/"initialization.json")!=initial:
+            raise ValueError("Warm-start source-only trajectory does not replay")
+        best_state=None;best_audit=None;best=None;rows=[]
+        proposal=None
+        for step in range(calls):
+            if step:
+                if job["arm"]!="trained_init_policy":
+                    env.current=best_state or state
+                    env.last_audit=best_audit if best_state is not None else env.last_audit
+                obs=env._observation()
+                state,proposal=(frozen_refinement(env,obs,agent) if job["arm"]=="trained_init_policy"
+                                else coordinate_refinement(env,obs,rng))
+            if state.state_sha256 in env.visited:raise ValueError("Repeated synthesized warm-start state")
+            case=root/f"case_{step:04d}"
+            planned=planned_case(state,env.samples)
+            if run:
+                first=execute_native_case(case,state,env.samples,vitis=opts["vitis"],timeout_seconds=opts["timeout"])
+            audit=audit_native_case(case,state,env.samples)
+            if run and first!=audit:raise ValueError("Original warm-start native execution/replay differ")
+            _validated_native_result(audit,case=case,state=state,plan=planned)
+            if _case_tool_identity([{"native_case":str(case)}])!=acceptance["tool_identity"]:
+                raise ValueError("Warm-start original tool differs from accepted smoke")
+            latency=audit["hls_estimated_latency_ns"];prior=best
+            if audit["qualified"] and (best is None or latency<best):
+                best,best_state,best_audit=latency,state,audit
+            reward=hardware_trial_reward(mode=env.reward_mode,previous_best_ns=prior,updated_best_ns=best,
+                qualified=audit["qualified"],evaluated_latency_ns=latency,reference_ns=env.reward_reference_ns,
+                evaluated_clock_ns=state.clock_ns)
+            env.calls+=1;env.visited.add(state.state_sha256);env.current=state;env.last_audit=audit;env.best_latency_ns=best
+            env.history.append({"action_index":proposal["action_index"] if proposal else 0,"clock_ns":state.clock_ns,
+                "audit":audit,"reward":reward,"best_ns":best})
+            row=_canonical({"schema":SCHEMA,"task_id":task.id,"step":step,"native_case":str(case),
+                "state_sha256":state.state_sha256,"requested_clock_ns":state.clock_ns,"proposal":proposal,
+                "qualified":audit["qualified"],"qualified_latency_ns":latency,"best_qualified_latency_ns":best,
+                "native_audit":audit})
+            file=root/f"trial_{step:04d}.json"
+            if run:_write_json_new(file,row)
+            elif _json(file)!=row:raise ValueError("Warm-start original trial differs from independent source/native replay")
+            rows.append(row)
+        if _policy_digest(agent)!=frozen:raise ValueError("Heldout initializer/refinement changed frozen policy")
+        if set(p.name for p in root.iterdir())!={"initialization.json",*(f"case_{i:04d}" for i in range(calls)),*(f"trial_{i:04d}.json" for i in range(calls))}:
+            raise ValueError("Unexpected warm-start episode artifacts or budget")
+        return rows
+    finally:env.close()
+
+
+def _job(saved,root,tasks,reg,job,acceptance,source_job,*,run):
+    dest=root/job["id"]
+    agent,identity=_agent(saved,tasks,job,source_job)
+    meta=_canonical({"schema":SCHEMA,"plan_sha256":_digest(saved),"job":job,"runtime":_runtime_identity(),
+                    "policy":identity,"native_budget":job["native_calls"]})
+    if run:
+        dest.mkdir(parents=True,exist_ok=False)
+        _write_json_new(dest/"job.json",meta)
+    elif _json(dest/"job.json")!=meta:raise ValueError("Warm-start original job provenance changed")
+    by_task={t.id:t for t in tasks};rows={}
+    for task_id in job["task_ids"]:
+        rows[task_id]=_episode(saved,job,by_task[task_id],agent,dest/task_id,run=run,
+                               acceptance=acceptance,calls=reg["calls_per_task"])
+    if set(p.name for p in dest.iterdir())!={"job.json",*job["task_ids"]}:
+        raise ValueError("Unexpected warm-start job artifacts")
+    return rows
+
+
+def run_job(saved,root,ident,authorize):
+    root,tasks,reg=_registration(saved,root)
+    job=next((x for x in reg["jobs"] if x["id"]==ident),None)
+    if job is None or type(authorize) is not int or authorize!=job["native_calls"]:
+        raise ValueError("Exact registered warm-start job budget required")
+    if (root/ident).exists() or (root/ident).is_symlink():raise FileExistsError("Warm-start job already attempted; no retry")
+    acceptance=_full_acceptance(saved,tasks)
+    source_job=_dependencies(saved,tasks,job["seed"],acceptance)
+    _check_full_launch(acceptance,vitis=saved["options"]["vitis"],root=root/ident,calls=authorize)
+    rows=_job(saved,root,tasks,reg,job,acceptance,source_job,run=True)
+    replay=_job(saved,root,tasks,reg,job,acceptance,source_job,run=False)
+    if rows!=replay:raise ValueError("Warm-start job independent replay differs")
+    return {"status":"AUDITED_COMPLETE","job":ident,"original_native_calls":sum(map(len,rows.values()))}
+
+
+def report(saved,root,output):
+    root,tasks,reg=_registration(saved,root);acceptance=_full_acceptance(saved,tasks)
+    sources={s:_dependencies(saved,tasks,s,acceptance) for s in saved["options"]["seeds"]}
+    runs={}
+    for job in reg["jobs"]:
+        runs[job["id"]]=_job(saved,root,tasks,reg,job,acceptance,sources[job["seed"]],run=False)
+    curves=[];eff=[];summaries=[]
+    for seed in saved["options"]["seeds"]:
+        for arm in reg["arms"][1:]:
+            curves.extend(paired_budget_rows(runs[f"s{seed}_cold_search"],runs[f"s{seed}_{arm}"],
+                seed=seed,split="test",baseline_label="cold_search",candidate_label=arm,calls=reg["calls_per_task"]))
+        curves.extend(paired_budget_rows(runs[f"s{seed}_untrained_init_search"],runs[f"s{seed}_trained_init_search"],
+                seed=seed,split="test",baseline_label="untrained_init_search",candidate_label="trained_init_search",calls=reg["calls_per_task"]))
+        curves.extend(paired_budget_rows(runs[f"s{seed}_trained_init_policy"],runs[f"s{seed}_trained_init_search"],
+                seed=seed,split="test",baseline_label="trained_init_policy",candidate_label="trained_init_search",calls=reg["calls_per_task"]))
+    eff=efficiency_rows(curves,calls=reg["calls_per_task"])
+    for baseline,candidate in sorted({(x["baseline"],x["candidate"]) for x in eff}):
+        for factor in TARGET_FACTORS:
+            stats=summarize_efficiency([x for x in eff if (x["baseline"],x["candidate"],x["target_factor"])==(baseline,candidate,factor)],
+                expected_seeds=saved["options"]["seeds"],expected_tasks=reg["jobs"][0]["task_ids"])
+            if stats is None:raise ValueError("Incomplete matched warm-start cohort")
+            summaries.append({"baseline":baseline,"candidate":candidate,"target_factor":factor,**stats})
+    output=Path(output).expanduser().absolute();output.mkdir(parents=True,exist_ok=False)
+    _csv(output/"matched_budget_curves.csv",curves);_csv(output/"search_efficiency_trials.csv",eff)
+    _csv(output/"search_efficiency_summary.csv",summaries)
+    result={"schema":SCHEMA,"complete_matched_cohort":True,"original_native_calls":reg["max_native_calls"],
+            "native_calls_by_report":0,"endpoints":summaries,"global_optimum_claimed":False}
+    _write_json_new(output/"summary.json",result);return result
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--plan-file",required=True);p.add_argument("--root",required=True)
+    modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--status",action="store_true");modes.add_argument("--run-job");modes.add_argument("--report")
+    p.add_argument("--authorize-calls",type=int);a=p.parse_args(argv)
+    try:
+        saved=_json(a.plan_file)
+        if a.run_job:result=run_job(saved,a.root,a.run_job,a.authorize_calls)
+        else:
+            if a.authorize_calls is not None:raise ValueError("Status/report authorizes zero vendor calls")
+            if a.report:result=report(saved,a.root,a.report)
+            else:
+                root,_,reg=_registration(saved,a.root)
+                result={"registration":reg,"jobs":[{**j,"status":"ATTEMPTED_REQUIRES_AUDIT" if (root/j["id"]).exists() else "FRESH"} for j in reg["jobs"]],
+                        "native_calls_by_status":0}
+        print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError) as e:
+        print(f"Warm-start study stopped: {e}",file=sys.stderr);return 2
+
+if __name__=="__main__":raise SystemExit(main())

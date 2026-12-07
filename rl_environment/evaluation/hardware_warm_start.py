@@ -1,0 +1,92 @@
+"""Prospective matched warm-start protocol and source-only proposal mechanics."""
+from dataclasses import asdict
+import numpy as np
+from ..clock_actions import normalize_clock_period_ns
+
+ARMS=("cold_search","untrained_init_search","trained_init_search","trained_init_policy")
+MAX_INITIAL_EDITS=32
+MAX_PROPOSALS=64
+
+
+def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, calls):
+    enabled=profile=="full" and clock_regime=="search" and reward_mode!="dense_frequency"
+    ids=sorted(t.id for t in tasks if t.split=="test" and t.trained_mnist_directory is None) if enabled else []
+    jobs=[{"id":f"s{s}_{arm}","seed":s,"arm":arm,"task_ids":ids,
+           "native_calls":len(ids)*calls} for s in seeds for arm in ARMS] if enabled else []
+    return {"enabled":enabled,"arms":list(ARMS),"split":"test","base_catalog_only":True,
+            "source_initializer_edits":"min(32,max(4,2*compute_operator_count))",
+            "initializer_architecture_edits_only_with_joint_clock":True,
+            "initializer_native_feedback":False,"initializer_policy_updates":False,
+            "refinement":"incumbent_coordinate_random_same_seed_and_rule",
+            "first_candidate_counts_as_native_call":True,"calls_per_task":calls,
+            "jobs":jobs,"max_native_calls":sum(j["native_calls"] for j in jobs),
+            "existing_incremental_ppo_separate":True,"global_optimum_claimed":False}
+
+
+def _entry(env, action, state, rank):
+    idx,clock=int(action[0]),float(action[1])
+    offer=env.offers[idx]
+    return {"before_state_sha256":env.current.state_sha256,"action_index":idx,
+            "source_action":asdict(offer) if offer is not None else None,
+            "clock_ns":clock,"after_state_sha256":state.state_sha256,"proposal_rank":rank}
+
+
+def _novel(env, proposals, seen, *, architecture_only=False):
+    for rank, action in enumerate(proposals,1):
+        if rank>MAX_PROPOSALS:break
+        if architecture_only and int(action[0])==0:continue
+        try:state=env.preview_action(action)
+        except ValueError as exc:
+            if not str(exc).startswith(("No-op architecture-clock","Repeated complete hardware state")):
+                raise
+            continue
+        if state.state_sha256 in seen:continue
+        return state,_entry(env,action,state,rank)
+    return None
+
+
+def source_initialize(env, agent, observation, *, edits):
+    """No step(), vendor call, reward or policy update during initialization.
+
+    Source-only temporary visits are separate from synthesized-state visits.
+    Stop honestly on an exhausted greedy menu; never fabricate a candidate.
+    """
+    if type(edits) is not int or not 1<=edits<=MAX_INITIAL_EDITS:
+        raise ValueError("Invalid source-only initialization depth")
+    if env.calls or env.history or env.last_audit is not None or env.visited:
+        raise ValueError("Initializer requires fresh source-only observation")
+    seen={env.current.state_sha256}; trace=[]
+    for _ in range(edits):
+        next_pair=_novel(env,agent.ranked_frozen_actions(observation),seen,architecture_only=True)
+        if next_pair is None:break
+        state,row=next_pair
+        trace.append(row);seen.add(state.state_sha256)
+        env.current=state
+        observation=env._observation()
+    if env.calls or env.history or env.last_audit is not None or env.visited:
+        raise RuntimeError("Source initializer unexpectedly altered native feedback")
+    return env.current,trace
+
+
+def coordinate_refinement(env, observation, rng):
+    """Same bounded search rule for all classical arms; no trained weights."""
+    allowed=np.flatnonzero(observation["action_mask"])
+    if not len(allowed):raise ValueError("No source-legal refinement action")
+    low,high=map(float,observation["clock_bounds_ns"])
+    def proposals():
+        for _ in range(MAX_PROPOSALS):
+            idx=int(rng.choice(allowed))
+            if rng.random()<.25:
+                clock=rng.uniform(low,high)
+            else:
+                clock=env.current.clock_ns*rng.choice([.8,.9,1.,1.1,1.25])
+            yield idx,normalize_clock_period_ns(float(np.clip(clock,low,high)),decimals=2)
+    result=_novel(env,proposals(),env.visited)
+    if result is None:raise RuntimeError("Refinement exhausted bounded source proposals; no native retry")
+    return result
+
+
+def frozen_refinement(env, observation, agent):
+    result=_novel(env,agent.ranked_frozen_actions(observation),env.visited)
+    if result is None:raise RuntimeError("Frozen policy exhausted source proposals; no native retry")
+    return result
