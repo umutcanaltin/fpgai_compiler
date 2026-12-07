@@ -22,6 +22,7 @@ from .hardware_regimes import onnx_structure_sha256, onnx_operator_family, onnx_
 from ..agents.hardware_algorithms import BASELINE_METHODS, EXTENDED_BASELINES, NO_CHECKPOINT_METHODS
 from ..evaluation.hardware_statistics import analysis_contract
 from ..evaluation.hardware_followup_selection import followup_contract
+from ..evaluation.hardware_search_efficiency import search_efficiency_contract
 
 SCHEMA = "fpgai-research/hardware-rl-experiment/v1"
 LEARNED = ("actor_critic", "reinforce", "ppo")
@@ -212,6 +213,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         "trained_application_kind_by_task": application_tasks,
         "workload_provenance_by_task": {t.id: ("trained_mnist" if t.id in application_tasks else "base_catalog") for t in tasks},
         "native_application_classification_accuracy_measured": False,
+        "registered_search_efficiency": (search_efficiency_contract() if reward_mode != "dense_frequency" else None),
         "registered_followup": followup_contract(tasks,seeds=seeds,families=families,strata=heldout_strata,
                                                   application_tasks=application_tasks,profile=profile,reward_mode=reward_mode),
         "registered_secondary_pareto": {"objectives": ["qualified_latency_ns", "lut", "ff", "dsp", "bram_18k", "uram"],

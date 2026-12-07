@@ -12,6 +12,7 @@ from .hardware_campaign import _read_jsonl, _regular_file, _write_json_new
 from ..evaluation.hardware_compare import paired_summary
 from ..evaluation.hardware_statistics import PRIMARY_CONTRASTS, paired_budget_rows, summarize_budget
 from ..evaluation.hardware_pareto import frontier, compare_frontiers
+from ..evaluation.hardware_search_efficiency import efficiency_rows, summarize_efficiency, TARGET_FACTORS
 
 
 def _csv(path, rows):
@@ -306,6 +307,26 @@ def report(saved, output):
             primary_results.append(match if match is not None else {
                 "baseline": baseline, "candidate": candidate,
                 "split": "test", "status": "NO_COMPLETE_MATCHED_EVIDENCE"})
+    # Search efficiency is evaluated against each registered classical control
+    # at its own final-budget reference, with no target access by the policy.
+    search_rows, search_summary = [], []
+    if saved["options"]["profile"] == "full":
+        registered = saved["registered_analysis"]["primary_test_task_ids"]
+        seeds = saved["options"]["seeds"]
+        calls = max(j["plan"]["original_vitis_calls_per_episode"] for j in saved["jobs"] if j["plan"]["split"] == "test")
+        controls = sorted({_treatment(j) for j in saved["jobs"]
+                           if j["plan"]["split"] == "test" and j["plan"]["method"] in NO_CHECKPOINT_METHODS})
+        for control in controls:
+            matched = [r for r in budget_rows if r["split"]=="test" and r["task_id"] in registered
+                       and r["baseline"]==control and r["candidate"]=="ppo"]
+            evidence = efficiency_rows(matched, calls=calls)
+            search_rows.extend(evidence)
+            for factor in TARGET_FACTORS:
+                stats = summarize_efficiency([r for r in evidence if r["target_factor"]==factor],
+                                              expected_seeds=seeds, expected_tasks=registered)
+                search_summary.append({"baseline":control,"candidate":"ppo","target_factor":factor,
+                                       "status":"COMPLETE_MATCHED_COHORT" if stats else "INCOMPLETE_MATCHED_COHORT",
+                                       **(stats or {})})
     costs = _cost_rows(saved, runs)
     learning_curve = _learning_curve_rows(saved, runs, tasks)
     summary = {"schema": "fpgai-research/hardware-rl-experiment-report/v1",
@@ -315,6 +336,8 @@ def report(saved, output):
                "complete_experiment": len(runs) == len(saved["jobs"]),
                "job_status": statuses, "paired_comparisons": pairs,
                "registered_analysis": saved.get("registered_analysis"),
+               "registered_search_efficiency": saved.get("registered_search_efficiency"),
+               "search_efficiency_endpoints": search_summary,
                "primary_test_endpoints": primary_results,
                "matched_budget_summary_rows": len(curves),
                "secondary_topology_and_family_rows": len(topology_rows),
@@ -335,6 +358,8 @@ def report(saved, output):
     _csv(output / "paired_budget_trials.csv", budget_rows)
     _csv(output / "matched_budget_curves.csv", curves)
     _csv(output / "native_costs_by_treatment.csv", costs)
+    _csv(output / "search_efficiency_trials.csv", search_rows)
+    _csv(output / "search_efficiency_summary.csv", search_summary)
     _csv(output / "heldout_strata.csv", topology_rows)
     _csv(output / "validation_learning_curve.csv", learning_curve)
     _csv(output / "pareto_frontiers.csv", pareto_rows)
