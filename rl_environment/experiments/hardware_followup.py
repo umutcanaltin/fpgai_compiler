@@ -23,6 +23,7 @@ from fpgai_research.toolchains.vivado.project import make_vivado_tcl
 from fpgai_research.toolchains.vivado.rtl_inputs import inventory_vitis_rtl, compare_staged_roms
 from fpgai_research.toolchains.vivado.runner import run_vivado
 from fpgai_research.toolchains.vivado.report import parse_vivado_reports
+from fpgai_research.toolchains.vivado.strict_timing import parse_internal_timing
 from fpgai_research.experiments.results import _attested, _native_tool_identity
 
 SCHEMA="fpgai-research/rl-followup/v1"
@@ -96,7 +97,7 @@ def _selections(saved,tasks,by_id):
                 ident=f"{row['id']}__p{round(period*100):04d}" if frequency else row["id"]
                 candidate={**row,**ready,"id":ident,"clock_ns":period}
                 if candidate["prepared"]:
-                    tcl=make_vivado_tcl(part=task.part,clock_ns=period)
+                    tcl=make_vivado_tcl(part=task.part,clock_ns=period,strict_internal_timing=True)
                     candidate["vivado_tcl_sha256"]=sha256(tcl.encode()).hexdigest()
                 rows.append(candidate)
     return rows
@@ -129,7 +130,7 @@ def prepare(saved,root):
             inventory=row["rtl_inventory"]
             for n in (*inventory["rtl_sha256"],*inventory["rom_sha256"]):shutil.copyfile(src/RTL/n,dest/RTL/n)
             for n in inventory["rom_sha256"]:shutil.copyfile(src/RTL/n,vd/n)
-            (vd/"run_vivado.tcl").write_text(make_vivado_tcl(part=row["part"],clock_ns=row["clock_ns"]))
+            (vd/"run_vivado.tcl").write_text(make_vivado_tcl(part=row["part"],clock_ns=row["clock_ns"],strict_internal_timing=True))
             _verify_inputs(dest,row)
             if not compare_staged_roms(vd,inventory["rom_sha256"])["matches_original_roms"]:
                 raise ValueError("Staged ROM payload differs from original")
@@ -204,15 +205,16 @@ def _physical_result(dest,row):
         or any(inv["fresh_report_sha256"].get(n)!=d for n,d in result["raw_report_sha256"].items())):
         raise ValueError("Physical reports not fresh and complete")
     timing=result["timing"];drc=result["drc"];util=result["utilization"]
+    strict_timing=parse_internal_timing((vd/"reports"/"timing_summary.rpt").read_text(),requested_period_ns=row["clock_ns"])
     complete=all(type(util.get(k)) in (int,float) and isfinite(util[k]) and util[k]>=0 for k in ("lut","ff","dsp","bram"))
-    strict=bool(complete and result["routed_nets_complete"] and timing["timing_met"]
+    strict=bool(complete and result["routed_nets_complete"] and timing["timing_met"] and strict_timing["internal_timing_met"]
                 and drc["summary_verified"] and drc["clean"] and drc["violations"]==0)
     return {"id":row["id"],"status":"STRICT_CLEAN_DRC_OOC_E4" if strict else "ROUTED_OBSERVATION_NOT_STRICT_E4",
             "strict_clean_DRC_E4":strict,"original_hls_estimated_latency_ns":row["original_qualified_hls_latency_ns"],
             "original_hls_requested_clock_ns":row["original_hls_requested_clock_ns"],
             "requested_clock_ns":row["clock_ns"],
             "validated_routed_requested_frequency_mhz":1000./row["clock_ns"] if strict else None,
-            "routed_maximum_frequency_proven":False,"physical_report":result,"board_inference_measured":False}
+            "routed_maximum_frequency_proven":False,"physical_report":result,"internal_timing":strict_timing,"board_inference_measured":False}
 
 
 def run_physical(saved,root,ident,authorize,*,vivado="vivado",timeout=14400):

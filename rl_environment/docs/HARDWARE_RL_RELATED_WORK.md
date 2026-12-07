@@ -24,3 +24,9 @@ This is a targeted related-work review, not a systematic review or evidence of f
 - Report feasible first candidate, best-so-far latency, resource/timing/numerical qualification, paired wins, geometric latency ratios conditional on both feasible, topology/family strata, source proposal counts and recorded vendor seconds. Five independent seed and graph clusters, exploratory intervals not simultaneous.
 - Report amortization per trained policy/seed. The training-call break-even is conditional on complete target success and positive mean savings; no claim of guaranteed savings or measured total wall time. Separate development, training, smoke, and evaluation calls.
 - Remaining research gaps: original tool-qualified end-to-end run; larger real trained network coverage and held-out families; external AutoDSE/HARP/Active-CEM reproductions beyond the registered internal informed and supervised controls; full setup/hold/pulse-width timing and routed selected hybrid architectures; benchmark release and independently reproducible plots. Do not report literature speedup numbers as FPGAI results.
+
+### Physical validation references
+- AutoBridge (2021), https://doi.org/10.1145/3431920.3439289 : HLS pipelining and physical floorplanning interact; no claim that HLS clock is achieved after routing.
+- Predicting Post-Route Quality of Results Estimates for HLS Designs using Machine Learning (2022), https://arxiv.org/abs/2205.12397 : separate HLS estimate and post-route outcomes.
+- AutoHLS (2024), https://arxiv.org/abs/2403.10686 : learning-based resource-constrained search.
+- AMD UG906 and UG835 (2023.2), https://docs.amd.com/r/2023.2-English/ug906-vivado-design-analysis/Check-Timing-Section and https://docs.amd.com/r/2023.2-English/ug835-vivado-tcl-commands/report_timing_summary : require full timing summary and explicit internal clock coverage; OOC is not board signoff.

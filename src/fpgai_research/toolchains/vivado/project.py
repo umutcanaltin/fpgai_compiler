@@ -6,13 +6,25 @@ import re
 PART = "xck26-sfvc784-2LV-c"
 
 def make_vivado_tcl(*, part: str = PART, clock_ns: float = 5.0,
-                    top: str = "fpgai_model") -> str:
+                    top: str = "fpgai_model", strict_internal_timing: bool = False) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_.+\-]+",part):
         raise ValueError("Invalid FPGA part")
     if not math.isfinite(clock_ns) or clock_ns <= 0:
         raise ValueError("Invalid clock_ns")
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",top):
         raise ValueError("Invalid Verilog top")
+    if type(strict_internal_timing) is not bool:
+        raise ValueError("Explicit Boolean strict timing option required")
+    timing_command = "report_timing_summary -file reports/timing_summary.rpt"
+    if strict_internal_timing:
+        timing_command = """report_timing_summary -delay_type min_max -check_timing_verbose -report_unconstrained -file reports/timing_summary.rpt
+set all_clocks [get_clocks -quiet]
+set port_clocks [get_clocks -quiet -of_objects [get_ports ap_clk]]
+set clock_obj [get_clocks -quiet research_clock]
+if {[llength $clock_obj] != 1} { error "Missing routed research clock" }
+set timing_fd [open reports/timing_summary.rpt a]
+puts $timing_fd "FPGAI_OOC_CLOCK_V1 [llength $all_clocks] [llength $port_clocks] [get_property NAME $clock_obj] [get_property PERIOD $clock_obj]"
+close $timing_fd"""
     return f'''# Model-only research: out-of-context (OOC) implement Vitis HLS Verilog.
 # These HLS ports are internal module interfaces, NOT physical KV260 I/O pins.
 # OOC mode disables I/O buffer insertion; never override package-pin KLOC DRC.
@@ -55,7 +67,7 @@ opt_design
 place_design
 route_design
 report_route_status -file reports/route_status.rpt
-report_timing_summary -file reports/timing_summary.rpt
+{timing_command}
 report_utilization -file reports/utilization.rpt
 report_drc -file reports/drc.rpt
 write_checkpoint -force reports/routed_design.dcp
