@@ -401,9 +401,73 @@ def _status_row(root,job,*,training):
         return {**job,"status":"BLOCKED_PARTIAL_OR_UNSAFE","reason":str(exc),"remaining_native_calls":None}
 
 
+def run_phase(saved,root,phase,authorize,*,smoke_root=None):
+    """Foreground phase with exact fresh budgets and no implicit partial retry.
+
+    A single invocation shares prerequisite replay across all jobs; no
+    cross-phase native calls are implicitly authorized.
+    """
+    from .hardware_macro_training import train as train_macro, audit as audit_macro
+    from ..evaluation.hardware_warm_phase import phase_schedule
+    root,tasks,reg=_registration(saved,root)
+    if phase not in ("train","evaluate"):raise ValueError("Unknown warm phase")
+    training=phase=="train"
+    jobs=reg["macro_training_jobs"] if training else reg["jobs"]
+    complete,fresh,total=phase_schedule([_status_row(root,j,training=training) for j in jobs],authorize=authorize)
+    _warm_smoke(saved,tasks,root,smoke_root)
+    acceptance=_acceptance(saved,tasks)
+    sources=_sources(saved,tasks,acceptance)
+    checkpoints,surrogates=({}, {}) if training else _macro_checkpoints(
+        saved,tasks,reg,root,acceptance,sources,supervised_seeds=saved["options"]["seeds"])
+    def replay(job):
+        if training:return audit_macro(saved,tasks,job,sources[job["seed"]],root,acceptance)
+        rows=_job(saved,root,tasks,reg,job,acceptance,sources[job["seed"]],run=False,
+            macro_checkpoint=checkpoints[job["seed"]],surrogate=surrogates.get(job["seed"]) if job["arm"]=="surrogate_init_search" else None)
+        return {"status":"AUDITED_COMPLETE","job":job["id"],"original_native_calls":sum(map(len,rows.values()))}
+    by_id={j["id"]:j for j in jobs}
+    receipts=[]
+    for item in complete:
+        job=by_id[item["id"]]
+        with exclusive_job(root,job["id"]):receipts.append(replay(job))
+    if total:_check_full_launch(acceptance,vitis=saved["options"]["vitis"],root=root,calls=total)
+    for item in fresh:
+        job=by_id[item["id"]]
+        with exclusive_job(root,job["id"]):
+            if (root/job["id"]).exists() or (root/job["id"]).is_symlink():
+                raise FileExistsError("Phase job appeared after prospective admission")
+            if training:
+                result=train_macro(saved,tasks,job,sources[job["seed"]],root,acceptance,job["native_calls"])
+            else:
+                rows=_job(saved,root,tasks,reg,job,acceptance,sources[job["seed"]],run=True,
+                    macro_checkpoint=checkpoints[job["seed"]],authorize=job["native_calls"],
+                    surrogate=surrogates.get(job["seed"]) if job["arm"]=="surrogate_init_search" else None)
+                result=replay(job)
+                if result["original_native_calls"]!=sum(map(len,rows.values())):raise ValueError("Warm phase replay budget differs")
+            receipts.append(result)
+    return {"schema":SCHEMA,"status":"AUDITED_PHASE_COMPLETE","phase":phase,"authorized_new_native_calls":total,
+            "reused_complete_job_count":len(complete),"jobs":receipts,"automatic_partial_retry":False}
+
+
+def phase_inventory(saved,root):
+    root,_,reg=_registration(saved,root)
+    rows=[*(_status_row(root,j,training=True) for j in reg["macro_training_jobs"]),
+          *(_status_row(root,j,training=False) for j in reg["jobs"])]
+    def phase(training):
+        ids={j["id"] for j in (reg["macro_training_jobs"] if training else reg["jobs"])}
+        cohort=[r for r in rows if r["id"] in ids]
+        blocked=[r["id"] for r in cohort if r["status"] not in ("FRESH","COMPLETE_INVENTORY_REQUIRES_AUDIT")]
+        return {"registered_native_calls":sum(r["native_calls"] for r in cohort),
+                "fresh_phase_native_calls":None if blocked else sum(r["native_calls"] for r in cohort if r["status"]=="FRESH"),
+                "requires_explicit_individual_recovery":blocked,
+                "complete_inventory_job_count":sum(r["status"]=="COMPLETE_INVENTORY_REQUIRES_AUDIT" for r in cohort),
+                "native_readiness_not_proven":True}
+    return {"registration":reg,"jobs":rows,"phases":{"train":phase(True),"evaluate":phase(False)},
+            "native_calls_by_status":0,"inventory_is_not_independent_audit":True}
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--plan-file",required=True);p.add_argument("--root",required=True)
-    modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--status",action="store_true");modes.add_argument("--run-job");modes.add_argument("--run-macro-training");modes.add_argument("--report")
+    modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--status",action="store_true");modes.add_argument("--run-job");modes.add_argument("--run-macro-training");modes.add_argument("--run-phase",choices=("train","evaluate"));modes.add_argument("--report")
     p.add_argument("--authorize-calls",type=int);p.add_argument("--smoke-root");p.add_argument("--resume",action="store_true");p.add_argument("--stop-after-episodes",type=int);p.add_argument("--stop-after-tasks",type=int);a=p.parse_args(argv)
     try:
         saved=_json(a.plan_file)
@@ -413,14 +477,12 @@ def main(argv=None):
             if a.authorize_calls is None:raise ValueError("Explicit macro native authorization required")
             result=run_macro_training(saved,a.root,a.run_macro_training,a.authorize_calls,smoke_root=a.smoke_root,resume=a.resume,segment=a.stop_after_episodes)
         elif a.run_job:result=run_job(saved,a.root,a.run_job,a.authorize_calls,smoke_root=a.smoke_root,resume=a.resume,segment=a.stop_after_tasks)
+        elif a.run_phase:result=run_phase(saved,a.root,a.run_phase,a.authorize_calls,smoke_root=a.smoke_root)
         else:
             if a.authorize_calls is not None:raise ValueError("Status/report authorizes zero vendor calls")
             if a.report:result=report(saved,a.root,a.report,smoke_root=a.smoke_root)
             else:
-                root,_,reg=_registration(saved,a.root)
-                result={"registration":reg,"jobs":[*(_status_row(root,j,training=True) for j in reg["macro_training_jobs"]),
-                                                          *(_status_row(root,j,training=False) for j in reg["jobs"])],
-                        "native_calls_by_status":0,"inventory_is_not_independent_audit":True}
+                result=phase_inventory(saved,a.root)
         print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
     except (OSError,ValueError,TypeError,KeyError,RuntimeError) as e:
         print(f"Warm-start study stopped: {e}",file=sys.stderr);return 2

@@ -261,6 +261,11 @@ def readiness(root):
              "warm_start_smoke_registration":plans["smoke"]["registered_warm_start"],
              "hybrid_physical_registration":plans["full"]["registered_hybrid_physical"],
              "hybrid_physical_smoke_registration":plans["smoke"]["registered_hybrid_physical"]}
+        if plans["full"]["registered_warm_start"]["enabled"]:
+            from .hardware_warm_start import phase_inventory
+            row["warm_start_status"]=phase_inventory(plans["full"],study/"warm_full_native")
+            row["warm_start_smoke_status"]=phase_inventory(plans["smoke"],study/"warm_smoke_native")
+            row["warm_root_convention"]={"full":str(study/"warm_full_native"),"smoke":str(study/"warm_smoke_native")}
         try:
             acceptance=verify_smoke_acceptance(plans["smoke"])
             row["smoke_accepted"]=True
