@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
+import shutil
 import numpy as np
 from .hardware_experiment import _rebuild, _full_acceptance, _check_full_launch, _case_tool_identity, audit_job, _compatible_smoke_plan, verify_smoke_acceptance
 from .hardware_campaign import _environment, _policy_digest, _runtime_identity, _validate_frozen_checkpoint, _regular_file, _write_json_new
@@ -232,7 +233,7 @@ def _checkpoint_for(checkpoints,job):
     return checkpoints[job["seed"],macro_variant_for_arm(job["arm"])]
 
 
-def _warm_smoke(saved,tasks,root,smoke_root):
+def _warm_smoke(saved,tasks,root,smoke_root,*,measurements=None):
     if saved["options"]["profile"]=="smoke":
         if smoke_root is not None:raise ValueError("Smoke cannot depend on another warm smoke")
         return None
@@ -247,6 +248,14 @@ def _warm_smoke(saved,tasks,root,smoke_root):
     for job in reg["jobs"]:
         _job(smoke,smoke_root,smoke_tasks,reg,job,acceptance,sources[job["seed"]],run=False,macro_checkpoint=_checkpoint_for(checkpoints,job),
              surrogate=surrogates.get(job["seed"]) if job["arm"]=="surrogate_init_search" else None)
+    if measurements is not None:
+        from .hardware_experiment import _case_bytes
+        def pair(case):
+            record=_json(case/"vitis_invocation.json")
+            return (_case_bytes(case),record.get("duration_seconds"))
+        measurements["macro_training"]=[pair(smoke_root/j["id"]/f"episode_{i:06d}"/"case") for j in reg["macro_training_jobs"] for i in range(j["native_calls"])]
+        measurements["evaluation"]=[pair(smoke_root/j["id"]/task_id/f"case_{i:04d}") for j in reg["jobs"] for task_id in j["task_ids"] for i in range(j["calls_per_task"])]
+        if sum(map(len,measurements.values()))!=reg["max_native_calls"]:raise ValueError("Original warm smoke measurement budget differs")
     return {"root":str(smoke_root),"plan_sha256":_digest(smoke),"native_calls":reg["max_native_calls"]}
 
 
@@ -501,9 +510,28 @@ def phase_inventory(saved,root):
             "native_calls_by_status":0,"inventory_is_not_independent_audit":True}
 
 
+def capacity(saved,root,*,smoke_root):
+    """Read-only prospective projection from complete audited warm smoke."""
+    from ..evaluation.hardware_capacity import cohort_projection, prospective_remaining
+    root,tasks,reg=_registration(saved,root)
+    if saved["options"]["profile"]!="full":raise ValueError("Capacity projects the full warm study")
+    measurements={}
+    smoke=_warm_smoke(saved,tasks,root,smoke_root,measurements=measurements)
+    cohorts={"macro_training":reg["macro_training_jobs"],"evaluation":reg["jobs"]}
+    inventories={name:prospective_remaining([_status_row(root,j,training=name=="macro_training") for j in jobs])
+                 for name,jobs in cohorts.items()}
+    budgets={name:row["remaining_calls_upper_bound_if_original_inventory_audits"] for name,row in inventories.items()}
+    location=root
+    while not location.exists():location=location.parent
+    projection=cohort_projection(measurements,budgets,free_bytes=shutil.disk_usage(location).free,tool="vitis_hls")
+    return {"schema":SCHEMA,"status":"AUDITED_SMOKE_CAPACITY_ESTIMATE","smoke":smoke,
+            "full_registered_maximum":reg["max_native_calls"],"remaining_inventory":inventories,"projection":projection,
+            "native_launches_authorized":False,"includes_only_warm_study":True}
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--plan-file",required=True);p.add_argument("--root",required=True)
-    modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--status",action="store_true");modes.add_argument("--run-job");modes.add_argument("--run-macro-training");modes.add_argument("--run-phase",choices=("train","evaluate"));modes.add_argument("--report")
+    modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--status",action="store_true");modes.add_argument("--capacity",action="store_true");modes.add_argument("--run-job");modes.add_argument("--run-macro-training");modes.add_argument("--run-phase",choices=("train","evaluate"));modes.add_argument("--report")
     p.add_argument("--authorize-calls",type=int);p.add_argument("--smoke-root");p.add_argument("--resume",action="store_true");p.add_argument("--stop-after-episodes",type=int);p.add_argument("--stop-after-tasks",type=int);a=p.parse_args(argv)
     try:
         saved=_json(a.plan_file)
@@ -517,6 +545,7 @@ def main(argv=None):
         else:
             if a.authorize_calls is not None:raise ValueError("Status/report authorizes zero vendor calls")
             if a.report:result=report(saved,a.root,a.report,smoke_root=a.smoke_root)
+            elif a.capacity:result=capacity(saved,a.root,smoke_root=a.smoke_root)
             else:
                 result=phase_inventory(saved,a.root)
         print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0

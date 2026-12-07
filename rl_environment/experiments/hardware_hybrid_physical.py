@@ -127,7 +127,7 @@ def _observations(root,doc):
     return rows
 
 
-def _physical_smoke(saved,root,smoke_warm_root,smoke_physical_root):
+def _physical_smoke(saved,root,smoke_warm_root,smoke_physical_root,*,measurements=None):
     if saved["options"]["profile"]=="smoke":
         if smoke_physical_root is not None:raise ValueError("Physical smoke cannot depend on itself")
         return None
@@ -143,6 +143,12 @@ def _physical_smoke(saved,root,smoke_warm_root,smoke_physical_root):
         raise ValueError("Physical smoke must complete all prepared cases and qualify at least one internal route")
     identities={json.dumps(o["vivado_identity"],sort_keys=True) for o in audited}
     if len(identities)!=1:raise ValueError("Mixed physical smoke tool identities")
+    if measurements is not None:
+        from .hardware_experiment import _case_bytes
+        for ident in sorted(ready):
+            case=sr/"physical"/ident
+            receipt=json.loads(_regular_file(case/"vivado"/"vivado_invocation.json").read_text())
+            measurements.append((_case_bytes(case),receipt.get("duration_seconds")))
     return json.loads(next(iter(identities)))
 
 
@@ -168,8 +174,14 @@ def run_cases(saved,warm_root,root,*,ids,authorize,smoke_warm_root=None,smoke_ph
         dest=root/"physical"/ident;_verify_inputs(dest,lookup[ident]);vd=dest/"vivado"
         if any((vd/n).exists() or (vd/n).is_symlink() for n in ("vivado_invocation.json","logs","reports",".launch.lock")):
             raise FileExistsError("Physical case already attempted; no retry")
-    accepted=_physical_smoke(saved,root,smoke_warm_root,smoke_physical_root)
-    if accepted is not None and _identity(vivado)!=accepted:raise ValueError("Vivado identity differs from physical smoke")
+    measurements=[]
+    accepted=_physical_smoke(saved,root,smoke_warm_root,smoke_physical_root,measurements=measurements)
+    if accepted is not None:
+        if _identity(vivado)!=accepted:raise ValueError("Vivado identity differs from physical smoke")
+        import shutil
+        from ..evaluation.hardware_capacity import cohort_projection
+        floor=cohort_projection({"physical":measurements},{"physical":len(ids)},free_bytes=shutil.disk_usage(root).free,tool="vivado")
+        if not floor["combined_floor_fits_current_free_storage"]:raise ValueError("Insufficient free disk for authorized Vivado batch")
     result=[]
     for ident in ids:
         result.append(_launch_prepared(root,lookup[ident],vivado=vivado,timeout=timeout))
@@ -188,17 +200,39 @@ def audit(saved,warm_root,root,*,smoke_warm_root=None,smoke_physical_root=None):
         "latency_measured_on_board":False}
 
 
+def capacity(saved,warm_root,root,*,smoke_warm_root,smoke_physical_root):
+    """Projection can precede full HLS training; use registered maximum."""
+    import shutil
+    from ..evaluation.hardware_capacity import cohort_projection
+    root=Path(root).expanduser().absolute()
+    _disjoint(saved["root"],warm_root,root,smoke_warm_root,smoke_physical_root)
+    warm._rebuild(saved)
+    reg=saved["registered_hybrid_physical"]
+    if saved["options"]["profile"]!="full" or not reg["enabled"]:raise ValueError("Physical capacity requires registered full hybrid study")
+    measurements=[]
+    accepted=_physical_smoke(saved,root,smoke_warm_root,smoke_physical_root,measurements=measurements)
+    location=root
+    while not location.exists():location=location.parent
+    projection=cohort_projection({"physical":measurements},{"physical":reg["max_vivado_calls"]},
+                                 free_bytes=shutil.disk_usage(location).free,tool="vivado")
+    return {"schema":SCHEMA,"status":"AUDITED_PHYSICAL_SMOKE_CAPACITY_ESTIMATE","tool_identity":accepted,
+            "full_registered_maximum":reg["max_vivado_calls"],"projection":projection,
+            "projects_full_upper_bound_not_remaining_attempts":True,"native_launches_authorized":False}
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--plan-file",required=True);p.add_argument("--warm-root",required=True);p.add_argument("--root",required=True)
     p.add_argument("--smoke-warm-root");p.add_argument("--smoke-physical-root");p.add_argument("--vivado",default="vivado");p.add_argument("--timeout",type=int,default=14400)
-    modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--prepare",action="store_true");modes.add_argument("--audit",action="store_true");modes.add_argument("--run-case",action="append")
+    modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--prepare",action="store_true");modes.add_argument("--audit",action="store_true");modes.add_argument("--capacity",action="store_true");modes.add_argument("--run-case",action="append")
     p.add_argument("--authorize-calls",type=int);a=p.parse_args(argv)
     try:
         saved=json.loads(_regular_file(Path(a.plan_file)).read_text())
         common={"smoke_warm_root":a.smoke_warm_root}
-        if a.prepare or a.audit:
-            if a.authorize_calls is not None:raise ValueError("Prepare/audit authorizes zero native calls")
-            result=prepare(saved,a.warm_root,a.root,**common) if a.prepare else audit(saved,a.warm_root,a.root,smoke_physical_root=a.smoke_physical_root,**common)
+        if a.prepare or a.audit or a.capacity:
+            if a.authorize_calls is not None:raise ValueError("Prepare/audit/capacity authorizes zero native calls")
+            if a.prepare:result=prepare(saved,a.warm_root,a.root,**common)
+            elif a.capacity:result=capacity(saved,a.warm_root,a.root,smoke_physical_root=a.smoke_physical_root,**common)
+            else:result=audit(saved,a.warm_root,a.root,smoke_physical_root=a.smoke_physical_root,**common)
         else:result=run_cases(saved,a.warm_root,a.root,ids=a.run_case,authorize=a.authorize_calls,
                             smoke_physical_root=a.smoke_physical_root,vivado=a.vivado,timeout=a.timeout,**common)
         print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
