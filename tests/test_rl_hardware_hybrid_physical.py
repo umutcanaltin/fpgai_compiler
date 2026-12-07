@@ -10,7 +10,9 @@ def test_registered_cohort_and_budget():
     common=dict(seeds=[2,1],families=families,strata=strata,application_tasks={"app":"mlp"})
     warm=dict(enabled=True,split="test",calls_per_task=10,extended_cold_calls_per_task=30)
     full=hybrid_physical_contract(tasks,profile="full",warm=warm,**common)
-    assert full["task_ids"]==["b","a"] and full["seed"]==1 and full["max_vivado_calls"]==42
+    assert full["primary_task_ids"]==["b","a"] and full["seed"]==1
+    assert full["task_ids"]==["b","a","app"] and full["secondary_application_task_ids"]==["app"]
+    assert full["max_vivado_calls"]==63
     smoke=hybrid_physical_contract(tasks,profile="smoke",warm={**warm,"split":"validation"},**common)
     assert smoke["task_ids"]==["v"] and smoke["max_vivado_calls"]==21
     assert not smoke["full_requires_audited_physical_smoke"]

@@ -12,6 +12,12 @@ def test_registration_exact_budget_and_separate_smoke():
     assert r["evaluation_native_calls"]==560 and len(r["jobs"])==20
     assert r["macro_training_native_calls"]==20 and r["max_native_calls"]==580
     assert r["extended_cold_calls_per_task"]==30
+    app=SimpleNamespace(id="app",split="test",trained_mnist_directory="/fixture")
+    expanded=warm_start_contract(**{**args,"tasks":[*tasks,app]})
+    assert expanded["primary_task_ids"]==["a","b"] and expanded["secondary_application_task_ids"]==["app"]
+    assert expanded["application_native_calls"]==280 and expanded["macro_training_native_calls"]==20
+    assert all(j["task_ids"]==["a","b","app"] for j in expanded["jobs"])
+    with pytest.raises(ValueError,match="cannot enter"):warm_start_contract(**{**args,"tasks":[*tasks,SimpleNamespace(id="bad",split="train",trained_mnist_directory="/fixture")]})
     assert all(j["schedule"]==["t"]*10 for j in r["macro_training_jobs"])
     assert all(j["task_ids"]==["a","b"] and j["native_calls"]==2*j["calls_per_task"] for j in r["jobs"])
     assert {j["calls_per_task"] for j in r["jobs"] if j["arm"].startswith("cold_")}=={30}

@@ -30,3 +30,7 @@ This is a targeted related-work review, not a systematic review or evidence of f
 - Predicting Post-Route Quality of Results Estimates for HLS Designs using Machine Learning (2022), https://arxiv.org/abs/2205.12397 : separate HLS estimate and post-route outcomes.
 - AutoHLS (2024), https://arxiv.org/abs/2403.10686 : learning-based resource-constrained search.
 - AMD UG906 and UG835 (2023.2), https://docs.amd.com/r/2023.2-English/ug906-vivado-design-analysis/Check-Timing-Section and https://docs.amd.com/r/2023.2-English/ug835-vivado-tcl-commands/report_timing_summary : require full timing summary and explicit internal clock coverage; OOC is not board signoff.
+
+### Trained application evaluation
+- Fast inference of deep neural networks in FPGAs for particle physics (hls4ml, 2018), https://arxiv.org/abs/1804.06913 : evaluate latency/resource/precision tradeoffs on trained networks, not only generated graphs.
+- MLPerf Tiny (2021), https://arxiv.org/abs/2106.07597 : separate accuracy, measured latency and energy. FPGAI's optional MNIST workload is not an MLPerf submission; the native sample conformance gate is not classification accuracy or measured energy.

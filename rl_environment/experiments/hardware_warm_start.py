@@ -296,7 +296,8 @@ def report(saved,root,output,*,smoke_root=None):
                 raise ValueError("Random and supervised arms received different source pools")
             pool_rows.append({"seed":seed,"task_id":task_id,"candidate_count":len(a["candidates"]),
                 "distinct_states":len({x["state_sha256"] for x in a["candidates"]}),"surrogate_selected_index":b["selected_index"]})
-    curves=[];eff=[];summaries=[];extended=[];equal_summary=[];strata_summary=[]
+    curves=[];application_curves=[];application_extended=[];eff=[];summaries=[];extended=[];equal_summary=[];strata_summary=[]
+    primary_ids=reg["primary_task_ids"];application_ids=reg["secondary_application_task_ids"]
     calls=reg["calls_per_task"];long_calls=reg["extended_cold_calls_per_task"]
     contrasts=[("cold_search",arm) for arm in ("untrained_init_search","trained_init_search","trained_init_policy","macro_trained_init_search","cold_bottleneck")]
     contrasts.extend([("untrained_init_search","trained_init_search"),("untrained_init_search","macro_trained_init_search"),
@@ -308,12 +309,15 @@ def report(saved,root,output,*,smoke_root=None):
     for seed in saved["options"]["seeds"]:
         for baseline,candidate in contrasts:
             a,b=(runs[f"s{seed}_{arm}"] for arm in (baseline,candidate))
-            curves.extend(paired_budget_rows({k:v[:calls] for k,v in a.items()},{k:v[:calls] for k,v in b.items()},
-                seed=seed,split=reg["split"],baseline_label=baseline,candidate_label=candidate,calls=calls))
-            if baseline in COLD_ARMS and candidate not in COLD_ARMS:
-                extended.extend(extended_efficiency_rows(a,b,seed=seed,split=reg["split"],baseline=baseline,candidate=candidate,
-                    baseline_calls=long_calls,candidate_calls=calls))
-    seeds=saved["options"]["seeds"];tasks_ids=reg["jobs"][0]["task_ids"]
+            for ids,curve_rows,long_rows in ((primary_ids,curves,extended),(application_ids,application_curves,application_extended)):
+                if not ids:continue
+                aa,bb=({k:v[k] for k in ids} for v in (a,b))
+                curve_rows.extend(paired_budget_rows({k:v[:calls] for k,v in aa.items()},{k:v[:calls] for k,v in bb.items()},
+                    seed=seed,split=reg["split"],baseline_label=baseline,candidate_label=candidate,calls=calls))
+                if baseline in COLD_ARMS and candidate not in COLD_ARMS:
+                    long_rows.extend(extended_efficiency_rows(aa,bb,seed=seed,split=reg["split"],baseline=baseline,candidate=candidate,
+                        baseline_calls=long_calls,candidate_calls=calls))
+    seeds=saved["options"]["seeds"];tasks_ids=primary_ids
     for baseline,candidate in contrasts:
         for budget in range(1,calls+1):
             values=[r for r in curves if (r["baseline"],r["candidate"],r["budget"])==(baseline,candidate,budget)]
@@ -349,15 +353,23 @@ def report(saved,root,output,*,smoke_root=None):
     for baseline,candidate in sorted({(x["baseline"],x["candidate"]) for x in eff}):
         for factor in TARGET_FACTORS:
             stats=summarize_efficiency([x for x in eff if (x["baseline"],x["candidate"],x["target_factor"])==(baseline,candidate,factor)],
-                expected_seeds=saved["options"]["seeds"],expected_tasks=reg["jobs"][0]["task_ids"])
+                expected_seeds=saved["options"]["seeds"],expected_tasks=primary_ids)
             if stats is None:raise ValueError("Incomplete matched warm-start cohort")
             summaries.append({"baseline":baseline,"candidate":candidate,"target_factor":factor,**stats})
+    application_summary=[]
+    for task_id in application_ids:
+        for baseline,candidate in contrasts:
+            vals=[r for r in application_curves if (r["task_id"],r["baseline"],r["candidate"],r["budget"])==(task_id,baseline,candidate,calls)]
+            stats=summarize_budget(vals,expected_seeds=seeds,expected_tasks=[task_id],request_intervals=False)
+            if stats is None:raise ValueError("Incomplete secondary trained application cohort")
+            application_summary.append({"task_id":task_id,"baseline":baseline,"candidate":candidate,"budget":calls,**stats})
     from ..evaluation.hardware_warm_publication import architecture_row, write_figures
     architecture_rows=[]
     for job in reg["jobs"]:
         for task_id,rows in runs[job["id"]].items():
             init=_json(root/job["id"]/task_id/"initialization.json")
-            architecture_rows.append(architecture_row(job,task_id,init,rows,vendor_seconds=_vendor_seconds(rows)))
+            architecture_rows.append({**architecture_row(job,task_id,init,rows,vendor_seconds=_vendor_seconds(rows)),
+                "workload_cohort":"trained_application_secondary" if task_id in application_ids else "primary_base_catalog"})
     output=Path(output).expanduser().absolute()
     if output.is_symlink() or any(output.resolve().is_relative_to(x.resolve()) for x in (root,Path(saved["root"]),*( [Path(smoke_root)] if smoke_root else []))):
         raise ValueError("Report must be outside original native evidence roots")
@@ -371,6 +383,10 @@ def report(saved,root,output,*,smoke_root=None):
     _csv(output/"training_costs.csv",training_costs)
     _csv(output/"training_amortization.csv",amortization)
     _csv(output/"source_candidate_pools.csv",pool_rows)
+    if application_ids:
+        _csv(output/"application_budget_curves.csv",application_curves)
+        _csv(output/"application_final_budget_summary.csv",application_summary)
+        _csv(output/"application_extended_budget_trials.csv",application_extended)
     _csv(output/"architecture_and_native_costs.csv",architecture_rows)
     figures=write_figures(output,equal_summary,extended_summary,primary_contrasts=reg["primary_hybrid_contrasts"],split=reg["split"])
     result={"schema":SCHEMA,"complete_matched_cohort":True,"original_native_calls":reg["max_native_calls"],
@@ -379,6 +395,8 @@ def report(saved,root,output,*,smoke_root=None):
             "extended_budget_endpoints":extended_summary,"training_amortization":amortization,
             "supervised_training_receipts":[{"seed":seed,**surrogates[seed][1]} for seed in seeds],
             "publication_figures":figures,"architecture_summary_rows":len(architecture_rows),
+            "primary_base_task_ids":primary_ids,"secondary_application_task_ids":application_ids,
+            "secondary_application_endpoints":application_summary,"native_application_classification_accuracy_measured":False,
             "equal_budget_primary_endpoints":[r for r in equal_summary if r["primary"]],
             "warm_smoke_acceptance":smoke_receipt,"global_optimum_claimed":False}
     _write_json_new(output/"summary.json",result);return result

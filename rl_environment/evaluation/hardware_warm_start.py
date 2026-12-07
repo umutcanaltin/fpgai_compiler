@@ -17,7 +17,9 @@ MAX_PROPOSALS=64
 def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, calls):
     enabled=profile in ("full","smoke") and clock_regime=="search" and reward_mode=="dense_latency"
     split="validation" if profile=="smoke" else "test"
-    ids=sorted(t.id for t in tasks if t.split==split and t.trained_mnist_directory is None) if enabled else []
+    primary=sorted(t.id for t in tasks if t.split==split and t.trained_mnist_directory is None) if enabled else []
+    applications=sorted(t.id for t in tasks if t.split==split and t.trained_mnist_directory is not None) if enabled and profile=="full" else []
+    ids=primary+applications
     long_calls=calls*(3 if profile=="full" else 2)
     if enabled and not 1<=calls<=long_calls<=100:
         raise ValueError("Invalid warm-start native budget")
@@ -25,6 +27,8 @@ def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, cal
            "calls_per_task":long_calls if arm in COLD_ARMS else calls,
            "native_calls":len(ids)*(long_calls if arm in COLD_ARMS else calls)}
           for s in seeds for arm in ARMS] if enabled else []
+    if enabled and any(t.split=="train" and t.trained_mnist_directory is not None for t in tasks):
+        raise ValueError("Trained application graph cannot enter macro training")
     train=sorted(t.id for t in tasks if t.split=="train") if enabled else []
     train_jobs=[]
     for seed in seeds if enabled else ():
@@ -33,7 +37,10 @@ def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, cal
         train_jobs.append({"id":f"s{seed}_macro_train","seed":seed,"schedule":schedule,"native_calls":len(schedule)})
     training=sum(j["native_calls"] for j in train_jobs)
     evaluation=sum(j["native_calls"] for j in jobs)
-    return {"enabled":enabled,"arms":list(ARMS),"split":split,"base_catalog_only":True,
+    return {"enabled":enabled,"arms":list(ARMS),"split":split,"primary_base_catalog_only":True,
+            "primary_task_ids":primary,"secondary_application_task_ids":applications,
+            "application_native_calls":sum(len(applications)*j["calls_per_task"] for j in jobs),
+            "application_native_classification_accuracy_measured":False,
             "macro_training_jobs":train_jobs,"macro_training_native_calls":training,"evaluation_native_calls":evaluation,
             "macro_training_reward":"one_dense_latency_reward_per_complete_sampled_architecture",
             "macro_training_checkpoint_selection":"final_only_no_test_updates",

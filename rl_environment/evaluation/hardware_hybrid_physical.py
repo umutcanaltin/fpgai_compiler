@@ -20,10 +20,12 @@ def hybrid_physical_contract(tasks,*,seeds,families,strata,application_tasks,pro
     ids=[cells[k] for k in sorted(cells)]
     # Smoke exercises all selected methods on one fixed validation graph.
     if profile=="smoke":ids=ids[:1]
-    return {"enabled":enabled,"split":split,"task_ids":ids,"seed":min(seeds),
+    apps=sorted(t.id for t in tasks if enabled and profile=="full" and t.split==split and t.id in application_tasks)
+    return {"enabled":enabled,"split":split,"task_ids":ids+apps,"primary_task_ids":ids,
+            "secondary_application_task_ids":apps,"seed":min(seeds),
             "arms":[{"method":a,"arm":b,"extended":e} for a,b,e in ARMS],
             "equal_budget":warm["calls_per_task"],"long_budget":warm["extended_cold_calls_per_task"],
-            "period_factors":list(PERIOD_FACTORS),"max_vivado_calls":len(ids)*len(ARMS)*len(PERIOD_FACTORS),
+            "period_factors":list(PERIOD_FACTORS),"max_vivado_calls":(len(ids)+len(apps))*len(ARMS)*len(PERIOD_FACTORS),
             "selection":"minimum_qualified_hls_latency_then_earliest_trial",
             "source":"same_original_HLS_RTL_no_resynthesis","no_replacement":True,
             "full_requires_audited_physical_smoke":enabled and profile=="full",
