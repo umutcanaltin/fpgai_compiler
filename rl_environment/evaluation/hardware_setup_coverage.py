@@ -24,7 +24,7 @@ def coverage(registrations, *, trained, comprehensive):
     counts={"main_smoke_hls":0,"main_full_hls":0,"reference_hls":0,
             "transfer_smoke_hls":0,"transfer_test_hls":0,
             "external_registered_max_hls":0,"external_source_ready_hls":0,
-            "physical_vivado_max":0,"warm_start_hls":0,"warm_start_smoke_hls":0,"frequency_smoke_hls":0,"frequency_full_hls":0,
+            "physical_vivado_max":0,"hybrid_vivado_max":0,"hybrid_smoke_vivado_max":0,"warm_start_hls":0,"warm_start_smoke_hls":0,"frequency_smoke_hls":0,"frequency_full_hls":0,
             "frequency_reference_hls":0,"frequency_vivado_max":0}
     transfer_regimes=[]
     external_regimes=[]
@@ -41,6 +41,10 @@ def coverage(registrations, *, trained, comprehensive):
             warm=row.get(field,0)
             if type(warm) is not int or warm<0:raise ValueError("Invalid warm-start HLS budget")
             counts[key]+=warm
+        for field,key in (("separate_hybrid_vivado_calls","hybrid_vivado_max"),("separate_hybrid_smoke_vivado_calls","hybrid_smoke_vivado_max")):
+            value=row.get(field,0)
+            if type(value) is not int or value<0:raise ValueError("Invalid hybrid physical budget")
+            counts[key]+=value
         supplements=row["supplemental_studies"]
         regime=row["clock_regime"]
         if "device_transfer" in supplements:
@@ -85,7 +89,7 @@ def coverage(registrations, *, trained, comprehensive):
             "frequency_study_registered":frequency_registered,
             "budgets":counts,"maximum_registered_hls_calls":maximum,
             "external_source_ready_budget_upper_bound":maximum-counts["external_registered_max_hls"]+counts["external_source_ready_hls"],
-            "separate_max_vivado_calls":counts["physical_vivado_max"]+counts["frequency_vivado_max"],
+            "separate_max_vivado_calls":counts["physical_vivado_max"]+counts["frequency_vivado_max"]+counts["hybrid_vivado_max"]+counts["hybrid_smoke_vivado_max"],
             "source_coverage_blockers":blockers,
             "comprehensive_source_registration_without_known_coverage_blockers":all_registered and not blockers,
             "native_qualification_proven":False,"training_authorized":False}

@@ -112,6 +112,21 @@ def _verify_inputs(dest,row):
         raise ValueError("Staged RTL/ROM/Tcl changed")
 
 
+def _stage_physical(stage,row):
+    if not row["prepared"]:return
+    src=Path(row["selected_original_case"]);dest=stage/"physical"/row["id"]
+    (dest/RTL).mkdir(parents=True)
+    vd=dest/"vivado";vd.mkdir()
+    for n in SOURCE_FILES:shutil.copyfile(src/n,dest/n)
+    inventory=row["rtl_inventory"]
+    for n in (*inventory["rtl_sha256"],*inventory["rom_sha256"]):shutil.copyfile(src/RTL/n,dest/RTL/n)
+    for n in inventory["rom_sha256"]:shutil.copyfile(src/RTL/n,vd/n)
+    (vd/"run_vivado.tcl").write_text(make_vivado_tcl(part=row["part"],clock_ns=row["clock_ns"],strict_internal_timing=True))
+    _verify_inputs(dest,row)
+    if not compare_staged_roms(vd,inventory["rom_sha256"])["matches_original_roms"]:
+        raise ValueError("Staged ROM payload differs from original")
+
+
 def prepare(saved,root):
     root=Path(root).expanduser().absolute()
     if root.exists() or root.is_symlink() or root.resolve().is_relative_to(Path(saved["root"]).resolve()):
@@ -121,19 +136,7 @@ def prepare(saved,root):
     root.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(dir=root.parent,prefix=".rl-followup-") as tmp:
         stage=Path(tmp)/"followup";stage.mkdir()
-        for row in rows:
-            if not row["prepared"]:continue
-            src=Path(row["selected_original_case"]);dest=stage/"physical"/row["id"]
-            (dest/RTL).mkdir(parents=True)
-            vd=dest/"vivado";vd.mkdir()
-            for n in SOURCE_FILES:shutil.copyfile(src/n,dest/n)
-            inventory=row["rtl_inventory"]
-            for n in (*inventory["rtl_sha256"],*inventory["rom_sha256"]):shutil.copyfile(src/RTL/n,dest/RTL/n)
-            for n in inventory["rom_sha256"]:shutil.copyfile(src/RTL/n,vd/n)
-            (vd/"run_vivado.tcl").write_text(make_vivado_tcl(part=row["part"],clock_ns=row["clock_ns"],strict_internal_timing=True))
-            _verify_inputs(dest,row)
-            if not compare_staged_roms(vd,inventory["rom_sha256"])["matches_original_roms"]:
-                raise ValueError("Staged ROM payload differs from original")
+        for row in rows:_stage_physical(stage,row)
         result={"schema":SCHEMA,"plan_sha256":_digest(saved),"source_revision_sha":saved["source_revision_sha"],
                 "registered_followup":saved["registered_followup"],"physical_cases":rows,
                 "reference_tasks":saved["registered_followup"]["reference_task_ids"],
@@ -222,7 +225,11 @@ def run_physical(saved,root,ident,authorize,*,vivado="vivado",timeout=14400):
     root,doc,_,_=_load(saved,root)
     row=next((x for x in doc["physical_cases"] if x["id"]==ident and x["prepared"]),None)
     if row is None:raise ValueError("Unknown or unavailable preregistered physical case")
-    dest=root/"physical"/ident;_verify_inputs(dest,row);vd=dest/"vivado"
+    return _launch_prepared(root,row,vivado=vivado,timeout=timeout)
+
+
+def _launch_prepared(root,row,*,vivado,timeout):
+    dest=root/"physical"/row["id"];_verify_inputs(dest,row);vd=dest/"vivado"
     if any((vd/n).exists() or (vd/n).is_symlink() for n in ("vivado_invocation.json","logs","reports",".launch.lock")):
         raise FileExistsError("Original physical case already attempted; no retry")
     # Strict stable ROM policy; no DRC waiver. Create-only launch marker.

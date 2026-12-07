@@ -22,6 +22,7 @@ from .hardware_regimes import onnx_structure_sha256, onnx_operator_family, onnx_
 from ..agents.hardware_algorithms import BASELINE_METHODS, EXTENDED_BASELINES, NO_CHECKPOINT_METHODS
 from ..evaluation.hardware_statistics import analysis_contract
 from ..evaluation.hardware_followup_selection import followup_contract
+from ..evaluation.hardware_hybrid_physical import hybrid_physical_contract
 from ..evaluation.hardware_search_efficiency import search_efficiency_contract
 from ..evaluation.hardware_warm_start import warm_start_contract
 
@@ -185,6 +186,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                    extended_controls=extended_controls, learning_curve=learning_curve,
                    bottleneck_control=bottleneck_control, contract_ablation=contract_ablation,
                    smoke_plan_file=str(smoke_path) if smoke_path is not None else None)
+    warm_registration=warm_start_contract(profile=profile,clock_regime=clock_regime,reward_mode=reward_mode,seeds=seeds,tasks=tasks,calls=calls)
     counts = {split: sum(j["plan"]["planned_max_original_vitis_calls"]
                         for j in jobs if j["plan"]["split"] == split)
               for split in splits}
@@ -215,7 +217,9 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         "workload_provenance_by_task": {t.id: ("trained_mnist" if t.id in application_tasks else "base_catalog") for t in tasks},
         "native_application_classification_accuracy_measured": False,
         "registered_search_efficiency": (search_efficiency_contract() if reward_mode != "dense_frequency" else None),
-        "registered_warm_start": warm_start_contract(profile=profile,clock_regime=clock_regime,reward_mode=reward_mode,seeds=seeds,tasks=tasks,calls=calls),
+        "registered_warm_start": warm_registration,
+        "registered_hybrid_physical":hybrid_physical_contract(tasks,seeds=seeds,families=families,strata=heldout_strata,
+            application_tasks=application_tasks,profile=profile,warm=warm_registration),
         "registered_followup": followup_contract(tasks,seeds=seeds,families=families,strata=heldout_strata,
                                                   application_tasks=application_tasks,profile=profile,reward_mode=reward_mode),
         "registered_secondary_pareto": {"objectives": ["qualified_latency_ns", "lut", "ff", "dsp", "bram_18k", "uram"],
