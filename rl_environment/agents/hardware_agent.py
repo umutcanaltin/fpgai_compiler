@@ -228,6 +228,10 @@ class HardwareActionTape:
     # of the accepted native step. They have no vendor reward/label of
     # their own, but must enter the joint score-function likelihood.
     rejected_proposal_tapes: tuple["HardwareActionTape", ...] = ()
+    # A complete source-only architecture proposal is a macro-action. Every
+    # preceding sampled draw (accepted edit or rejected proposal) contributes
+    # to its joint likelihood; only the final original HLS case is labeled.
+    source_macro_prefix_tapes: tuple["HardwareActionTape", ...] = ()
 
 
 def _native_feedback(info: dict, reward: float) -> bool:

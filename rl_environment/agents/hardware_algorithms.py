@@ -132,7 +132,10 @@ class HardwareEpisodicTrainer(HardwareGraphTrainer):
         feasibility_logits = []
         for item in experiences:
             accepted = item.tape
-            trace = (*accepted.rejected_proposal_tapes, accepted)
+            macro = accepted.source_macro_prefix_tapes
+            if macro and accepted.rejected_proposal_tapes:
+                raise ValueError("Macro trajectory already includes all proposal rejections")
+            trace = (*macro, *accepted.rejected_proposal_tapes, accepted)
             trace_logprobs = []
             trace_entropies = []
             for attempt in trace:
@@ -159,8 +162,12 @@ class HardwareEpisodicTrainer(HardwareGraphTrainer):
                         + beta.log_prob(attempt.sampled_clock_fraction)
                     )
                     trace_entropies.append(cat.entropy() + beta.entropy())
-                if attempt is accepted:
+                # The macro critic baseline must precede ALL sampled edits,
+                # not condition on earlier sampled actions. Ordinary PPO
+                # retains its original accepted-observation critic.
+                if attempt is (trace[0] if macro else accepted):
                     values.append(value)
+                if attempt is accepted:
                     feasibility_logits.append(self.policy.feasibility_head(
                         torch.cat((contexts[chosen],
                                    accepted.requested_clock_fraction), dim=-1)

@@ -1,5 +1,5 @@
 """Prospective matched warm-start protocol and source-only proposal mechanics."""
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import numpy as np
 from ..clock_actions import normalize_clock_period_ns
 
@@ -92,3 +92,58 @@ def frozen_refinement(env, observation, agent):
     result=_novel(env,agent.ranked_frozen_actions(observation),env.visited)
     if result is None:raise RuntimeError("Frozen policy exhausted source proposals; no native retry")
     return result
+
+
+def sampled_source_initialize(env, agent, observation, *, edits):
+    """Sample a complete source-only macro-action for terminal native PPO.
+
+    Retain the joint likelihood of every original draw (including rejected
+    clock-only, repeated and no-op draws). Never provide an intermediate
+    synthetic reward, and never retry a failed macro under hidden seeds.
+    The returned final tape uses the pre-macro value baseline.
+    """
+    if type(edits) is not int or not 1<=edits<=MAX_INITIAL_EDITS:
+        raise ValueError("Invalid sampled initialization depth")
+    if env.calls or env.history or env.last_audit is not None or env.visited:
+        raise ValueError("Sampled macro requires fresh source-only observation")
+    seen={env.current.state_sha256}; draws=[]; tapes=[]
+    for edit in range(edits):
+        accepted=False
+        for rank in range(1,MAX_PROPOSALS+1):
+            action,tape=agent.choose(observation,training=True,sample=True)
+            if tape is None or tape.source_action_index!=int(action[0]):
+                raise ValueError("Macro requires the original sampled policy tape")
+            if tape.rejected_proposal_tapes or tape.source_macro_prefix_tapes:
+                raise ValueError("Macro cannot contain nested proposal tapes")
+            tapes.append(tape)
+            raw=tape.sampled_clock_fraction
+            row={"edit":edit,"proposal_rank":rank,"action_index":int(action[0]),
+                 "clock_ns":float(action[1]),"clock_latent":float(raw.item()) if raw is not None else None,
+                 "before_state_sha256":env.current.state_sha256,
+                 "source_action":asdict(env.offers[int(action[0])]) if env.offers[int(action[0])] is not None else None}
+            state=None;reason=None
+            if int(action[0])==0:
+                reason="clock_only_not_initializer_edit"
+            else:
+                try:state=env.preview_action(action)
+                except ValueError as exc:
+                    if not str(exc).startswith(("No-op architecture-clock","Repeated complete hardware state")):
+                        raise
+                    reason="non_novel_source_proposal"
+                if state is not None and state.state_sha256 in seen:
+                    state=None;reason="source_only_visited"
+            row.update({"accepted":state is not None,"rejection_reason":reason,
+                        "after_state_sha256":state.state_sha256 if state is not None else None})
+            draws.append(row)
+            if state is None:continue
+            seen.add(state.state_sha256);env.current=state;observation=env._observation()
+            accepted=True;break
+        if not accepted:
+            raise RuntimeError("Sampled macro exhausted source proposals; no native evaluation or update authorized")
+    if env.calls or env.history or env.last_audit is not None or env.visited:
+        raise RuntimeError("Sampled macro unexpectedly consumed native feedback")
+    final=tapes[-1]
+    macro=replace(final,log_probability=sum((x.log_probability for x in tapes)),
+                  entropy=sum((x.entropy for x in tapes)),value=tapes[0].value,
+                  source_macro_prefix_tapes=tuple(tapes[:-1]))
+    return env.current,draws,macro
