@@ -107,10 +107,14 @@ def _episode(saved,job,index,task,agent,dest,acceptance,*,run,collector=None):
 
 def _checkpoint_provenance(saved,tasks,job,source_job,initial):
     p=source_job["plan"]
+    trained=set(job["schedule"])
+    # Record only actually exposed training graphs, not every available train graph.
+    provenance_tasks=[t for t in tasks if t.split!="train" or t.id in trained]
     return {"campaign_source_sha":saved["source_revision_sha"],"algorithm":"ppo",
             "episode":len(job["schedule"])-1,"task_id":job["schedule"][-1],
-            "task_manifest_provenance":[t.metadata() for t in tasks],
-            "training_graph_sha256_by_task":{t.id:onnx_structure_sha256(t.onnx) for t in tasks if t.split=="train"},
+            "task_manifest_provenance":[t.metadata() for t in provenance_tasks],
+            "training_graph_sha256_by_task":{t.id:onnx_structure_sha256(t.onnx) for t in provenance_tasks if t.split=="train"},
+            "actual_training_task_ids":sorted(trained),"training_source_family":job.get("source_family"),
             "initial_policy_sha256":initial,"runtime_identity":_runtime_identity(),
             "learning_mode":"terminal_reward_source_macro","representation_variant":job.get("representation_variant","full"),"reward_mode":p["reward_mode"],
             "reward_reference_ns":p["reward_reference_ns"],"network_regime":p["network_regime"],
@@ -141,6 +145,9 @@ def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=
     total=job["native_calls"]
     if total!=len(job["schedule"]) or not total:raise ValueError("Invalid macro training budget")
     by_task={t.id:t for t in tasks}
+    if "source_family" in job:
+        from ..evaluation.hardware_family_transfer import verify_family_job
+        verify_family_job(saved["registered_family_transfer"],job,saved["operator_family_by_task"],training=True)
     if any(by_task[x].split!="train" for x in job["schedule"]):
         raise ValueError("Macro schedule contains a heldout graph")
     # Keep read-only audits from changing caller RNG state.

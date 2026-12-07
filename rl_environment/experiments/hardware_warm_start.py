@@ -80,6 +80,16 @@ def _agent(saved,tasks,job,source_job,macro_checkpoint=None):
         if job["arm"] in MACRO_ARMS and (manifest.get("learning_mode")!="terminal_reward_source_macro"
                 or manifest.get("representation_variant")!=variant):
             raise ValueError("Warm-start checkpoint initialization/objective mismatch")
+    if "source_family" in job:
+        from ..evaluation.hardware_family_transfer import verify_family_job
+        reg=saved["registered_family_transfer"]
+        verify_family_job(reg,job,saved["operator_family_by_task"],training=False)
+        registered=next(j for j in reg["training_jobs"] if j["id"]==job["training_job_id"])
+        if (manifest is None or manifest.get("training_source_family")!=job["source_family"]
+                or manifest.get("actual_training_task_ids")!=sorted(job["training_task_ids"])
+                or set(manifest["training_graph_sha256_by_task"])!=set(job["training_task_ids"])
+                or manifest.get("registered_macro_job_sha256")!=_digest(registered)):
+            raise ValueError("Family-transfer checkpoint training exposure mismatch")
     return agent,{"initial_policy_sha256":initial,"frozen_policy_sha256":_policy_digest(agent),"checkpoint_manifest":manifest}
 
 

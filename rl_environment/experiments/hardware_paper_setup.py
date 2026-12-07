@@ -135,6 +135,8 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
             "separate_hybrid_smoke_vivado_calls":smoke["registered_hybrid_physical"]["max_vivado_calls"],
             "separate_warm_start_hls_calls":full["registered_warm_start"]["max_native_calls"],
             "separate_warm_start_smoke_hls_calls":smoke["registered_warm_start"]["max_native_calls"],
+            "separate_family_transfer_hls_calls":full["registered_family_transfer"]["max_native_calls"],
+            "separate_family_transfer_smoke_hls_calls":smoke["registered_family_transfer"]["max_native_calls"],
             "supplemental_studies":supplemental,
             "native_launches_authorized": False,
         })
@@ -150,6 +152,7 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
               "total_separate_reference_vitis_calls":sum(s["separate_reference_native_calls"] for s in registrations),
               "total_separate_max_vivado_calls":sum(s["separate_max_vivado_calls"]+s["separate_hybrid_vivado_calls"]+s["separate_hybrid_smoke_vivado_calls"] for s in registrations),
               "total_separate_warm_hls_calls":sum(s["separate_warm_start_hls_calls"]+s["separate_warm_start_smoke_hls_calls"] for s in registrations),
+              "total_separate_family_transfer_hls_calls":sum(s["separate_family_transfer_hls_calls"]+s["separate_family_transfer_smoke_hls_calls"] for s in registrations),
               "main_native_budget_excludes_reference_and_vivado":True,
               "total_separate_transfer_hls_calls":sum(s["supplemental_studies"].get("device_transfer",{}).get("target_smoke_calls",0)+s["supplemental_studies"].get("device_transfer",{}).get("target_evaluation_calls",0) for s in registrations),
               "total_separate_external_max_hls_calls":sum(s["supplemental_studies"].get("external_hls4ml",{}).get("max_native_calls",0) for s in registrations),
@@ -251,7 +254,9 @@ def readiness(root):
             or reg["separate_hybrid_vivado_calls"]!=plans["full"]["registered_hybrid_physical"]["max_vivado_calls"]
             or reg["separate_hybrid_smoke_vivado_calls"]!=plans["smoke"]["registered_hybrid_physical"]["max_vivado_calls"]
             or reg["separate_warm_start_hls_calls"]!=plans["full"]["registered_warm_start"]["max_native_calls"]
-            or reg["separate_warm_start_smoke_hls_calls"]!=plans["smoke"]["registered_warm_start"]["max_native_calls"]):
+            or reg["separate_warm_start_smoke_hls_calls"]!=plans["smoke"]["registered_warm_start"]["max_native_calls"]
+            or reg["separate_family_transfer_hls_calls"]!=plans["full"]["registered_family_transfer"]["max_native_calls"]
+            or reg["separate_family_transfer_smoke_hls_calls"]!=plans["smoke"]["registered_family_transfer"]["max_native_calls"]):
             raise ValueError("Original setup main/follow-up budgets differ from pinned plans")
         smoke_status=experiment_status(plans["smoke"])
         full_status=experiment_status(plans["full"])
@@ -267,6 +272,11 @@ def readiness(root):
             row["warm_start_status"]=phase_inventory(plans["full"],study/"warm_full_native")
             row["warm_start_smoke_status"]=phase_inventory(plans["smoke"],study/"warm_smoke_native")
             row["warm_root_convention"]={"full":str(study/"warm_full_native"),"smoke":str(study/"warm_smoke_native")}
+        if plans["full"]["registered_family_transfer"]["enabled"]:
+            from .hardware_family_transfer import status as family_status
+            row["family_transfer_status"]=family_status(plans["full"],study/"family_full_native")
+            row["family_transfer_smoke_status"]=family_status(plans["smoke"],study/"family_smoke_native")
+            row["family_root_convention"]={"full":str(study/"family_full_native"),"smoke":str(study/"family_smoke_native")}
         try:
             acceptance=verify_smoke_acceptance(plans["smoke"])
             row["smoke_accepted"]=True

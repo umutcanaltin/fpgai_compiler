@@ -23,6 +23,7 @@ from ..agents.hardware_algorithms import BASELINE_METHODS, EXTENDED_BASELINES, N
 from ..evaluation.hardware_statistics import analysis_contract
 from ..evaluation.hardware_followup_selection import followup_contract
 from ..evaluation.hardware_hybrid_physical import hybrid_physical_contract
+from ..evaluation.hardware_family_transfer import family_transfer_contract
 from ..evaluation.hardware_search_efficiency import search_efficiency_contract
 from ..evaluation.hardware_warm_start import warm_start_contract
 
@@ -218,6 +219,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         "native_application_classification_accuracy_measured": False,
         "registered_search_efficiency": (search_efficiency_contract() if reward_mode != "dense_frequency" else None),
         "registered_warm_start": warm_registration,
+        "registered_family_transfer":family_transfer_contract(tasks,families=families,seeds=seeds,warm=warm_registration,profile=profile),
         "registered_hybrid_physical":hybrid_physical_contract(tasks,seeds=seeds,families=families,strata=heldout_strata,
             application_tasks=application_tasks,profile=profile,warm=warm_registration),
         "registered_followup": followup_contract(tasks,seeds=seeds,families=families,strata=heldout_strata,
