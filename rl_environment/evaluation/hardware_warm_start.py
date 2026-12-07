@@ -9,11 +9,13 @@ MAX_PROPOSALS=64
 
 
 def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, calls):
-    enabled=profile=="full" and clock_regime=="search" and reward_mode!="dense_frequency"
-    ids=sorted(t.id for t in tasks if t.split=="test" and t.trained_mnist_directory is None) if enabled else []
+    enabled=profile in ("full","smoke") and clock_regime=="search" and reward_mode!="dense_frequency"
+    split="validation" if profile=="smoke" else "test"
+    ids=sorted(t.id for t in tasks if t.split==split and t.trained_mnist_directory is None) if enabled else []
     jobs=[{"id":f"s{s}_{arm}","seed":s,"arm":arm,"task_ids":ids,
            "native_calls":len(ids)*calls} for s in seeds for arm in ARMS] if enabled else []
-    return {"enabled":enabled,"arms":list(ARMS),"split":"test","base_catalog_only":True,
+    return {"enabled":enabled,"arms":list(ARMS),"split":split,"base_catalog_only":True,
+            "requires_separate_warm_smoke":enabled and profile=="full",
             "source_initializer_edits":"min(32,max(4,2*compute_operator_count))",
             "initializer_architecture_edits_only_with_joint_clock":True,
             "initializer_native_feedback":False,"initializer_policy_updates":False,

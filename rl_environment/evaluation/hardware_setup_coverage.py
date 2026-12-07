@@ -24,7 +24,7 @@ def coverage(registrations, *, trained, comprehensive):
     counts={"main_smoke_hls":0,"main_full_hls":0,"reference_hls":0,
             "transfer_smoke_hls":0,"transfer_test_hls":0,
             "external_registered_max_hls":0,"external_source_ready_hls":0,
-            "physical_vivado_max":0,"warm_start_hls":0,"frequency_smoke_hls":0,"frequency_full_hls":0,
+            "physical_vivado_max":0,"warm_start_hls":0,"warm_start_smoke_hls":0,"frequency_smoke_hls":0,"frequency_full_hls":0,
             "frequency_reference_hls":0,"frequency_vivado_max":0}
     transfer_regimes=[]
     external_regimes=[]
@@ -37,9 +37,10 @@ def coverage(registrations, *, trained, comprehensive):
             value=row[field]
             if type(value) is not int or value<0:raise ValueError("Invalid registered budget: "+field)
             counts[key]+=value
-        warm=row.get("separate_warm_start_hls_calls",0)
-        if type(warm) is not int or warm<0:raise ValueError("Invalid warm-start HLS budget")
-        counts["warm_start_hls"]+=warm
+        for field,key in (("separate_warm_start_hls_calls","warm_start_hls"),("separate_warm_start_smoke_hls_calls","warm_start_smoke_hls")):
+            warm=row.get(field,0)
+            if type(warm) is not int or warm<0:raise ValueError("Invalid warm-start HLS budget")
+            counts[key]+=warm
         supplements=row["supplemental_studies"]
         regime=row["clock_regime"]
         if "device_transfer" in supplements:
@@ -77,7 +78,7 @@ def coverage(registrations, *, trained, comprehensive):
         raise ValueError("Comprehensive setup omitted a required study")
     maximum=sum(counts[k] for k in ("main_smoke_hls","main_full_hls","reference_hls",
                                     "transfer_smoke_hls","transfer_test_hls","external_registered_max_hls",
-                                    "frequency_smoke_hls","frequency_full_hls","frequency_reference_hls","warm_start_hls"))
+                                    "frequency_smoke_hls","frequency_full_hls","frequency_reference_hls","warm_start_hls","warm_start_smoke_hls"))
     return {"comprehensive_requested":comprehensive,"all_comprehensive_studies_registered":all_registered,
             "both_clock_regimes":both,"trained_application_models_registered":bool(trained),
             "device_transfer_regimes":sorted(transfer_regimes),"external_grid_regimes":external_regimes,
