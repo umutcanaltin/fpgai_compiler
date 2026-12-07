@@ -526,7 +526,7 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                 walk = source_novel_walk(env.initial, steps=calls_per_episode, max_actions=MAX_ACTIONS-1)
                 warm_preflight=None
                 if clock_regime=="search" and reward_mode=="dense_latency":
-                    from ..evaluation.hardware_warm_start import source_initialize, sampled_source_initialize
+                    from ..evaluation.hardware_warm_start import source_initialize, sampled_source_initialize, random_source_pool
                     from ..environments.hardware_space import COMPUTE_KINDS
                     representative=next((p for p in configs.values() if p["method"]=="ppo" and
                         p["message_passing"] and p["trial_history"] and p["contract_features"]),None)
@@ -543,6 +543,11 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                             with torch.no_grad():
                                 sampled,sampled_trace,tape=sampled_source_initialize(env,warm_agent,fresh,edits=depth)
                             package_check(sampled)
+                            fresh,_=env.reset(seed=representative["seed"])
+                            pool=random_source_pool(env,edits=depth,seed=representative["seed"],pool_size=2)
+                            for candidate,_,_ in pool:package_check(candidate)
+                            if len(pool)!=2 or env.calls or env.history:
+                                raise RuntimeError("Random source pool preflight consumed native feedback")
                             if (sum(x["accepted"] for x in sampled_trace)!=depth or
                                 not bool(torch.isfinite(tape.log_probability)) or
                                 _policy_digest(warm_agent)!=digest or warm_agent.updates!=0 or env.calls or env.history):
@@ -550,7 +555,10 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                             warm_preflight={"representative_seed":representative["seed"],"max_source_edits":depth,
                                 "greedy_state_sha256":greedy.state_sha256,"greedy_accepted_edits":len(greedy_trace),
                                 "sampled_state_sha256":sampled.state_sha256,"sampled_accepted_edits":depth,
-                                "sampled_proposal_draws":len(sampled_trace),"native_vitis_calls":0,"policy_updates":0}
+                                "sampled_proposal_draws":len(sampled_trace),
+                                "source_pool_preflight_size":len(pool),
+                                "source_pool_state_sha256":[candidate.state_sha256 for candidate,_,_ in pool],
+                                "native_vitis_calls":0,"policy_updates":0}
                 checks.append({
                     "task_id": task.id, "source_actions": len(allowed),
                     "source_only_novel_walk": walk,

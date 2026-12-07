@@ -48,7 +48,7 @@ def _registration(saved, root):
     return root,tasks,reg
 
 
-def _dependencies(saved,tasks,seed,acceptance):
+def _sources(saved,tasks,acceptance):
     # All training and validation jobs across seeds must audit before heldout work.
     for job in saved["jobs"]:
         if job["plan"]["split"] not in ("train","validation"):continue
@@ -57,7 +57,7 @@ def _dependencies(saved,tasks,seed,acceptance):
         if _case_tool_identity(_read_jsonl(Path(job["root"])/"trials.jsonl"))!=acceptance["tool_identity"]:
             raise ValueError("Warm-start prerequisite vendor identity differs")
     split=saved["registered_warm_start"]["split"]
-    return next(j for j in saved["jobs"] if j["id"]==f"s{seed}_ppo_{split}")
+    return {seed:next(j for j in saved["jobs"] if j["id"]==f"s{seed}_ppo_{split}") for seed in saved["options"]["seeds"]}
 
 
 def _agent(saved,tasks,job,source_job,macro_checkpoint=None):
@@ -230,7 +230,7 @@ def _warm_smoke(saved,tasks,root,smoke_root):
     if smoke_root.resolve()==root.resolve() or smoke_root.resolve().is_relative_to(root.resolve()) or root.resolve().is_relative_to(smoke_root.resolve()):
         raise ValueError("Full and warm smoke roots must be disjoint")
     acceptance=_acceptance(smoke,smoke_tasks)
-    sources={s:_dependencies(smoke,smoke_tasks,s,acceptance) for s in smoke["options"]["seeds"]}
+    sources=_sources(smoke,smoke_tasks,acceptance)
     checkpoints,surrogates=_macro_checkpoints(smoke,smoke_tasks,reg,smoke_root,acceptance,sources,supervised_seeds=smoke["options"]["seeds"])
     for job in reg["jobs"]:
         _job(smoke,smoke_root,smoke_tasks,reg,job,acceptance,sources[job["seed"]],run=False,macro_checkpoint=checkpoints[job["seed"]],
@@ -248,7 +248,7 @@ def run_job(saved,root,ident,authorize,*,smoke_root=None,resume=False,segment=No
         if (root/ident).exists() or (root/ident).is_symlink():raise FileExistsError("Warm-start job already attempted; explicit resume required")
     _warm_smoke(saved,tasks,root,smoke_root)
     acceptance=_acceptance(saved,tasks)
-    sources={s:_dependencies(saved,tasks,s,acceptance) for s in saved["options"]["seeds"]}
+    sources=_sources(saved,tasks,acceptance)
     checkpoints,surrogates=_macro_checkpoints(saved,tasks,reg,root,acceptance,sources,
         supervised_seeds=[job["seed"]] if job["arm"]=="surrogate_init_search" else ())
     source_job=sources[job["seed"]];surrogate=surrogates.get(job["seed"])
@@ -271,7 +271,7 @@ def run_macro_training(saved,root,ident,authorize,*,smoke_root=None,resume=False
     if job is None:raise ValueError("Unknown registered macro training job")
     _warm_smoke(saved,tasks,root,smoke_root)
     acceptance=_acceptance(saved,tasks)
-    source=_dependencies(saved,tasks,job["seed"],acceptance)
+    source=_sources(saved,tasks,acceptance)[job["seed"]]
     with exclusive_job(root,ident):
         return train(saved,tasks,job,source,root,acceptance,authorize,resume=resume,segment=segment)
 
@@ -279,7 +279,7 @@ def run_macro_training(saved,root,ident,authorize,*,smoke_root=None,resume=False
 def report(saved,root,output,*,smoke_root=None):
     root,tasks,reg=_registration(saved,root);acceptance=_acceptance(saved,tasks)
     smoke_receipt=_warm_smoke(saved,tasks,root,smoke_root)
-    sources={s:_dependencies(saved,tasks,s,acceptance) for s in saved["options"]["seeds"]}
+    sources=_sources(saved,tasks,acceptance)
     checkpoints,surrogates=_macro_checkpoints(saved,tasks,reg,root,acceptance,sources,supervised_seeds=saved["options"]["seeds"])
     runs={}
     for job in reg["jobs"]:
@@ -352,6 +352,12 @@ def report(saved,root,output,*,smoke_root=None):
                 expected_seeds=saved["options"]["seeds"],expected_tasks=reg["jobs"][0]["task_ids"])
             if stats is None:raise ValueError("Incomplete matched warm-start cohort")
             summaries.append({"baseline":baseline,"candidate":candidate,"target_factor":factor,**stats})
+    from ..evaluation.hardware_warm_publication import architecture_row, write_figures
+    architecture_rows=[]
+    for job in reg["jobs"]:
+        for task_id,rows in runs[job["id"]].items():
+            init=_json(root/job["id"]/task_id/"initialization.json")
+            architecture_rows.append(architecture_row(job,task_id,init,rows,vendor_seconds=_vendor_seconds(rows)))
     output=Path(output).expanduser().absolute()
     if output.is_symlink() or any(output.resolve().is_relative_to(x.resolve()) for x in (root,Path(saved["root"]),*( [Path(smoke_root)] if smoke_root else []))):
         raise ValueError("Report must be outside original native evidence roots")
@@ -365,11 +371,14 @@ def report(saved,root,output,*,smoke_root=None):
     _csv(output/"training_costs.csv",training_costs)
     _csv(output/"training_amortization.csv",amortization)
     _csv(output/"source_candidate_pools.csv",pool_rows)
+    _csv(output/"architecture_and_native_costs.csv",architecture_rows)
+    figures=write_figures(output,equal_summary,extended_summary,primary_contrasts=reg["primary_hybrid_contrasts"],split=reg["split"])
     result={"schema":SCHEMA,"complete_matched_cohort":True,"original_native_calls":reg["max_native_calls"],
             "native_calls_by_report":0,"macro_training_native_calls":reg["macro_training_native_calls"],
             "evaluation_native_calls":reg["evaluation_native_calls"],"endpoints":summaries,"split":reg["split"],
             "extended_budget_endpoints":extended_summary,"training_amortization":amortization,
             "supervised_training_receipts":[{"seed":seed,**surrogates[seed][1]} for seed in seeds],
+            "publication_figures":figures,"architecture_summary_rows":len(architecture_rows),
             "equal_budget_primary_endpoints":[r for r in equal_summary if r["primary"]],
             "warm_smoke_acceptance":smoke_receipt,"global_optimum_claimed":False}
     _write_json_new(output/"summary.json",result);return result

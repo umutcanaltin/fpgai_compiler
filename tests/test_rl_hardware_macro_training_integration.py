@@ -65,13 +65,30 @@ def test_macro_train_resume_and_readonly_exact_replay(tmp_path,monkeypatch):
         resumed=macro.train(*args,tmp_path/"segmented",acceptance,1,resume=True)
         assert continuous["policy_sha256"]==resumed["policy_sha256"]
         assert len(attempted)==len(set(attempted))==4
-        audit=macro.audit(*args,tmp_path/"segmented",acceptance)
-        assert audit==resumed and len(attempted)==4
+        corpus=[]
+        audit=macro.audit(*args,tmp_path/"segmented",acceptance,collector=corpus)
+        assert audit==resumed and len(attempted)==4 and len(corpus)==2
+        from rl_environment.evaluation.hardware_qor_surrogate import fit,score,model_digest
+        from rl_environment.evaluation.hardware_warm_start import random_source_pool
+        predictor,receipt=fit(corpus,seed=111,reference_ns=10000.)
+        heldout=next(t for t in campaign.read_tasks(manifest) if t.split=="validation")
+        env=campaign._environment(heldout,root=tmp_path/"heldout_source",calls_per_episode=2,native=False,
+            vitis="CPU_FIXTURE",timeout=1,clock_regime="search",reward_mode="dense_latency",reward_reference_ns=10000.)
+        try:
+            env.reset(seed=111);pool=random_source_pool(env,edits=4,seed=23,pool_size=2)
+            env.reset(seed=111);repeated=random_source_pool(env,edits=4,seed=23,pool_size=2)
+            assert [v[0].state_sha256 for v in pool]==[v[0].state_sha256 for v in repeated]
+            assert [v[1] for v in pool]==[v[1] for v in repeated]
+            assert [score(predictor,v[2],10000.) for v in pool]==[score(predictor,v[2],10000.) for v in repeated]
+            assert model_digest(predictor)==receipt["weights_sha256"]
+            assert env.calls==0 and not env.history and len(attempted)==4
+        finally:env.close()
         record=tmp_path/"segmented"/job["id"]/"episode_000001"/"trial.json"
         value=json.loads(record.read_text());value["reward"]=999.
         record.write_text(json.dumps(value))
+        rejected=[]
         with pytest.raises(ValueError,match="gradient/receipt"):
-            macro.audit(*args,tmp_path/"segmented",acceptance)
-        assert len(attempted)==4
+            macro.audit(*args,tmp_path/"segmented",acceptance,collector=rejected)
+        assert not rejected and len(attempted)==4
     finally:
         torch.set_num_threads(threads)
