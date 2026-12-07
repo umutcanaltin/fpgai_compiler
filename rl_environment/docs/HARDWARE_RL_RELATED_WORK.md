@@ -34,3 +34,6 @@ This is a targeted related-work review, not a systematic review or evidence of f
 ### Trained application evaluation
 - Fast inference of deep neural networks in FPGAs for particle physics (hls4ml, 2018), https://arxiv.org/abs/1804.06913 : evaluate latency/resource/precision tradeoffs on trained networks, not only generated graphs.
 - MLPerf Tiny (2021), https://arxiv.org/abs/2106.07597 : separate accuracy, measured latency and energy. FPGAI's optional MNIST workload is not an MLPerf submission; the native sample conformance gate is not classification accuracy or measured energy.
+
+### Representation attribution
+GNN4HLS (https://doi.org/10.1145/3570925) explicitly studies graph structure; HARP (https://ieeexplore.ieee.org/document/10323853) separates program graph representation and transformations; Hybrid Graph Representation and Learning Framework for HLS DSE (https://ieeexplore.ieee.org/document/10772109) considers alternative CDFG representations. Our matched terminal-reward policy ablations disable graph message passing and compiler-contract features separately, keeping all other source/action, reward and refinement contracts fixed. Do not infer causation from a comparison with an untrained initializer alone.

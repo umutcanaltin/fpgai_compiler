@@ -30,10 +30,11 @@ def _json(path):
     return json.loads(_regular_file(Path(path)).read_text())
 
 
-def _agent(source_job,seed):
+def _agent(source_job,seed,variant="full"):
+    from ..evaluation.hardware_warm_start import macro_representation
     p=source_job["plan"]
     return create_hardware_method("ppo",seed=seed,hidden=p["hidden"],ppo_epochs=p["ppo_epochs"],ppo_clip=p["ppo_clip"],
-        message_passing=p["message_passing"],use_trial_history=p["trial_history"],use_contract_features=p["contract_features"])
+        **macro_representation(p,variant))
 
 
 def _episode(saved,job,index,task,agent,dest,acceptance,*,run,collector=None):
@@ -109,7 +110,7 @@ def _checkpoint_provenance(saved,tasks,job,source_job,initial):
             "task_manifest_provenance":[t.metadata() for t in tasks],
             "training_graph_sha256_by_task":{t.id:onnx_structure_sha256(t.onnx) for t in tasks if t.split=="train"},
             "initial_policy_sha256":initial,"runtime_identity":_runtime_identity(),
-            "learning_mode":"terminal_reward_source_macro","reward_mode":p["reward_mode"],
+            "learning_mode":"terminal_reward_source_macro","representation_variant":job.get("representation_variant","full"),"reward_mode":p["reward_mode"],
             "reward_reference_ns":p["reward_reference_ns"],"network_regime":p["network_regime"],
             "clock_regime":"search","fixed_clock_ns":None,"registered_macro_job_sha256":_digest(job)}
 
@@ -142,7 +143,8 @@ def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=
         raise ValueError("Macro schedule contains a heldout graph")
     # Keep read-only audits from changing caller RNG state.
     with torch.random.fork_rng(devices=[]):
-        agent=_agent(source_job,job["seed"]);initial=_policy_digest(agent)
+        variant=job.get("representation_variant","full")
+        agent=_agent(source_job,job["seed"],variant);initial=_policy_digest(agent)
         meta=_canonical({"schema":SCHEMA,"plan_sha256":_digest(saved),"job":job,"runtime":_runtime_identity(),
                         "initial_policy_sha256":initial,"exact_optimizer_replay_on_resume":True})
         if authorize is None or resume:
@@ -177,7 +179,7 @@ def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=
         checkpoint=dest/"checkpoint";provenance=_checkpoint_provenance(saved,tasks,job,source_job,initial)
         final=_policy_digest(agent)
         if authorize is not None:agent.save_private(checkpoint,provenance)
-        frozen=_agent(source_job,job["seed"])
+        frozen=_agent(source_job,job["seed"],variant)
         manifest=frozen.load_private(checkpoint,load_optimizer=False)
         if (any(manifest.get(k)!=v for k,v in provenance.items()) or _policy_digest(frozen)!=final
                 or manifest["online_updates"]!=agent.updates or agent.updates!=total*agent.ppo_epochs):

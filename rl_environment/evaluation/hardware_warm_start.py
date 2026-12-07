@@ -5,13 +5,30 @@ from ..clock_actions import normalize_clock_period_ns
 
 ARMS=("cold_search","untrained_init_search","trained_init_search","trained_init_policy","macro_trained_init_search",
       "cold_bottleneck","untrained_init_bottleneck","macro_trained_init_bottleneck",
-      "random_pool_init_search","surrogate_init_search")
+      "random_pool_init_search","surrogate_init_search",
+      "macro_no_message_passing_search","macro_no_contract_features_search")
+MACRO_VARIANTS=("full","no_message_passing","no_contract_features")
+MACRO_ABLATION_ARMS={"macro_no_message_passing_search":"no_message_passing",
+                     "macro_no_contract_features_search":"no_contract_features"}
 POOL_ARMS=frozenset(("random_pool_init_search","surrogate_init_search"))
 COLD_ARMS=frozenset(("cold_search","cold_bottleneck"))
-MACRO_ARMS=frozenset(("macro_trained_init_search","macro_trained_init_bottleneck"))
+MACRO_ARMS=frozenset(("macro_trained_init_search","macro_trained_init_bottleneck",*MACRO_ABLATION_ARMS))
 BOTTLENECK_ARMS=frozenset(("cold_bottleneck","untrained_init_bottleneck","macro_trained_init_bottleneck"))
 MAX_INITIAL_EDITS=32
 MAX_PROPOSALS=64
+
+
+def macro_variant_for_arm(arm):
+    return MACRO_ABLATION_ARMS.get(arm,"full")
+
+
+def macro_representation(plan,variant):
+    """Same policy parameterization; disable exactly one representation channel."""
+    if variant not in MACRO_VARIANTS:raise ValueError("Unknown macro representation variant")
+    if not all(plan[k] is True for k in ("message_passing","trial_history","contract_features")):
+        raise ValueError("Macro variants require a full-feature source policy specification")
+    return {"message_passing":variant!="no_message_passing","use_trial_history":True,
+            "use_contract_features":variant!="no_contract_features"}
 
 
 def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, calls):
@@ -34,7 +51,10 @@ def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, cal
     for seed in seeds if enabled else ():
         rng=np.random.default_rng(seed)
         schedule=[train[int(i)] for _ in range(calls) for i in rng.permutation(len(train))]
-        train_jobs.append({"id":f"s{seed}_macro_train","seed":seed,"schedule":schedule,"native_calls":len(schedule)})
+        for variant in MACRO_VARIANTS:
+            suffix="" if variant=="full" else "_"+variant
+            train_jobs.append({"id":f"s{seed}_macro_train{suffix}","seed":seed,"representation_variant":variant,
+                               "schedule":list(schedule),"native_calls":len(schedule)})
     training=sum(j["native_calls"] for j in train_jobs)
     evaluation=sum(j["native_calls"] for j in jobs)
     return {"enabled":enabled,"arms":list(ARMS),"split":split,"primary_base_catalog_only":True,
@@ -44,6 +64,9 @@ def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, cal
             "macro_training_jobs":train_jobs,"macro_training_native_calls":training,"evaluation_native_calls":evaluation,
             "macro_training_reward":"one_dense_latency_reward_per_complete_sampled_architecture",
             "macro_training_checkpoint_selection":"final_only_no_test_updates",
+            "macro_representation_ablations":{"variants":list(MACRO_VARIANTS),"matched_training_graph_order_seed_native_budget":True,
+                "secondary_contrasts":[["macro_no_message_passing_search","macro_trained_init_search"],["macro_no_contract_features_search","macro_trained_init_search"]],
+                "same_coordinate_refinement":True,"history_ablation_not_informative_before_first_native_feedback":True},
             "requires_separate_warm_smoke":enabled and profile=="full",
             "source_initializer_edits":"min(32,max(4,2*compute_operator_count))",
             "initializer_architecture_edits_only_with_joint_clock":True,

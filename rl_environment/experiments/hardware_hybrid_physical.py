@@ -45,7 +45,7 @@ def _selections(saved,warm_root,smoke_warm_root):
     # All registered arms and seeds must independently audit before choosing.
     for job in reg["jobs"]:
         runs[job["id"]]=warm._job(saved,root,tasks,reg,job,acceptance,sources[job["seed"]],run=False,
-            macro_checkpoint=checkpoints[job["seed"]],
+            macro_checkpoint=warm._checkpoint_for(checkpoints,job),
             surrogate=surrogates.get(job["seed"]) if job["arm"]=="surrogate_init_search" else None)
     index={t.id:t for t in tasks};rows=[];seed=physical["seed"]
     for task_id in physical["task_ids"]:
