@@ -15,7 +15,7 @@ from ..environments.hardware_space import COMPUTE_KINDS
 from ..infrastructure.hardware_native import execute_native_case, audit_native_case, planned_case
 from ..evaluation.hardware_warm_start import (source_initialize, coordinate_refinement, frozen_refinement,
     bottleneck_refinement, random_source_pool, COLD_ARMS, MACRO_ARMS, BOTTLENECK_ARMS, POOL_ARMS,
-    macro_variant_for_arm, macro_representation)
+    macro_variant_for_arm, macro_representation, architecture_key, adaptive_clock_refinement)
 from ..evaluation.hardware_qor_surrogate import fit as fit_surrogate, score as surrogate_score, model_digest as surrogate_digest
 from ..evaluation.hardware_statistics import paired_budget_rows, summarize_budget
 from ..evaluation.hardware_extended_efficiency import extended_efficiency_rows, summarize_extended_efficiency, amortization_rows
@@ -130,8 +130,11 @@ def _episode(saved,job,task,agent,root,*,run,acceptance,calls,surrogate=None):
                     env.last_audit=best_audit if best_state is not None else env.last_audit
                 obs=env._observation()
                 if job["arm"]=="trained_init_policy":state,proposal=frozen_refinement(env,obs,agent)
-                elif job["arm"] in BOTTLENECK_ARMS:state,proposal=bottleneck_refinement(env,obs,rng)
-                else:state,proposal=coordinate_refinement(env,obs,rng)
+                else:
+                    probe=adaptive_clock_refinement(env,obs,rows)
+                    if probe is not None:state,proposal=probe
+                    elif job["arm"] in BOTTLENECK_ARMS:state,proposal=bottleneck_refinement(env,obs,rng)
+                    else:state,proposal=coordinate_refinement(env,obs,rng)
             if state.state_sha256 in env.visited:raise ValueError("Repeated synthesized warm-start state")
             case=root/f"case_{step:04d}"
             planned=planned_case(state,env.samples)
@@ -152,7 +155,8 @@ def _episode(saved,job,task,agent,root,*,run,acceptance,calls,surrogate=None):
             env.history.append({"action_index":proposal["action_index"] if proposal else 0,"clock_ns":state.clock_ns,
                 "audit":audit,"reward":reward,"best_ns":best})
             row=_canonical({"schema":SCHEMA,"task_id":task.id,"step":step,"native_case":str(case),
-                "state_sha256":state.state_sha256,"requested_clock_ns":state.clock_ns,"proposal":proposal,
+                "state_sha256":state.state_sha256,"architecture_without_clock_sha256":architecture_key(state),
+                "requested_clock_ns":state.clock_ns,"proposal":proposal,
                 "qualified":audit["qualified"],"qualified_latency_ns":latency,"best_qualified_latency_ns":best,
                 "native_audit":audit})
             file=root/f"trial_{step:04d}.json"

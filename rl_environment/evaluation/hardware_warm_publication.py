@@ -20,6 +20,8 @@ def architecture_row(job,task_id,initial,rows,*,vendor_seconds):
     a=rows[0];b=best
     return {"seed":job["seed"],"arm":job["arm"],"task_id":task_id,"native_calls":len(rows),
         "qualified_calls":len(feasible),"first_qualified":a["qualified"],"first_latency_ns":a["qualified_latency_ns"],
+        "adaptive_clock_only_calls":sum(r["proposal"] is not None and r["proposal"].get("refinement_kind")=="adaptive_clock_only" for r in rows),
+        "distinct_architecture_requests":len({r["architecture_without_clock_sha256"] for r in rows}) if all("architecture_without_clock_sha256" in r for r in rows) else None,
         "first_requested_clock_ns":a["requested_clock_ns"],"best_latency_ns":b["qualified_latency_ns"] if b else None,
         "best_call":b["step"]+1 if b else None,"best_requested_clock_ns":b["requested_clock_ns"] if b else None,
         "best_requested_mhz":1000./b["requested_clock_ns"] if b else None,

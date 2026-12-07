@@ -2,6 +2,7 @@
 from dataclasses import asdict, replace
 import numpy as np
 from ..clock_actions import normalize_clock_period_ns
+from .hardware_clock_refinement import clock_candidates, is_clock_slot
 
 ARMS=("cold_search","untrained_init_search","trained_init_search","trained_init_policy","macro_trained_init_search",
       "cold_bottleneck","untrained_init_bottleneck","macro_trained_init_bottleneck",
@@ -72,6 +73,10 @@ def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, cal
             "initializer_architecture_edits_only_with_joint_clock":True,
             "initializer_native_feedback":False,"initializer_policy_updates":False,
             "refinement":"incumbent_coordinate_random_or_audited_bottleneck_same_seed_and_rule",
+            "adaptive_clock_refinement":{"native_trial_indices":"1+3k_zero_based","same_architecture_requests":True,
+                "radius_initial_fraction":.15,"minimum_radius_ns":.01,"uses_original_timing_pressure":True,
+                "uses_only_original_periods_same_architecture":True,"fallback_to_original_search":True,
+                "additional_native_calls":0,"monotonic_feasibility_assumed":False,"global_optimum_claimed":False},
             "extended_cold_calls_per_task":long_calls,"equal_budget_cold_prefix":calls,
             "extended_reference_is_offline_not_global_optimum":True,
             "primary_hybrid_contrasts":[["cold_search","macro_trained_init_search"],["cold_bottleneck","macro_trained_init_bottleneck"]],
@@ -154,6 +159,35 @@ def random_source_pool(env,*,edits,seed,pool_size=8):
     if env.calls or env.history or env.last_audit is not None or env.visited:
         raise RuntimeError("Source pool consumed native feedback")
     return pool
+
+
+def architecture_key(state):
+    """Identity of complete source requests excluding the requested clock."""
+    return replace(state,clock_ns=10.).state_sha256
+
+
+def adaptive_clock_refinement(env, observation, rows):
+    """Use one ordinary native slot, or return None for original search."""
+    if not is_clock_slot(len(rows)) or not observation["action_mask"][0]:
+        return None
+    key=architecture_key(env.current)
+    previous=[r for r in rows if r["architecture_without_clock_sha256"]==key]
+    incumbent=next((r for r in previous if r["state_sha256"]==env.current.state_sha256),None)
+    if incumbent is None or env.last_audit is None or env.last_audit["state_sha256"]!=env.current.state_sha256:
+        raise ValueError("Clock refinement must use an audited incumbent")
+    timing=env.last_audit["hls_timing"]["hls_timing_feasible"]
+    if type(timing) is not bool:raise ValueError("Missing audited HLS clock feasibility")
+    low,high=map(float,observation["clock_bounds_ns"])
+    prior_periods=[r["requested_clock_ns"] for r in previous]
+    proposals=clock_candidates(env.current.clock_ns,prior_periods,prefer_slower=not timing,low=low,high=high)
+    result=_novel(env,((0,p) for p in proposals),env.visited)
+    if result is None:return None
+    state,row=result
+    if architecture_key(state)!=key:raise ValueError("Clock-only probe changed architecture requests")
+    return state,{**row,"refinement_kind":"adaptive_clock_only","clock_refinement":{
+        "architecture_without_clock_sha256":key,"original_periods_ns":prior_periods,
+        "incumbent_hls_timing_feasible":timing,"ordered_candidate_periods_ns":proposals,
+        "monotonic_feasibility_assumed":False}}
 
 
 def coordinate_refinement(env, observation, rng):
