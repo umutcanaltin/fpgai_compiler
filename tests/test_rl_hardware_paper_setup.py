@@ -33,6 +33,14 @@ def test_setup_prepares_matched_regimes_without_native(tmp_path, monkeypatch):
     status=setup.readiness(tmp_path/"study")
     assert status["status"]=="SOURCE_SETUP_REVALIDATED"
     assert all(not x["smoke_accepted"] for x in status["studies"])
+    from rl_environment.experiments.hardware_execution_manifest import manifest
+    execution=manifest(tmp_path/"study")
+    assert execution["maximum_registered_hls_calls"]==result["protocol_coverage"]["maximum_registered_hls_calls"]
+    assert execution["maximum_registered_vivado_calls"]==result["protocol_coverage"]["separate_max_vivado_calls"]
+    assert result["protocol_coverage"]["family_transfer_registered"]
+    assert plans[1]["registered_family_transfer"]["graphs_per_source_family"]==50
+    assert plans[1]["registered_family_transfer"]["max_native_calls"]==4200
+    assert not execution["native_launches_authorized"]
     with pytest.raises(FileExistsError):
         setup.setup(tmp_path/"study",seeds=[111,222,333])
 
@@ -67,3 +75,8 @@ def test_frequency_setup_reuses_exact_original_cohort_and_budget(tmp_path,monkey
     assert result["protocol_coverage"]["frequency_study_registered"]
     assert not (tmp_path/"study"/"search"/"frequency"/"full_native").exists()
     assert setup.readiness(tmp_path/"study")["protocol_coverage"]["frequency_study_registered"]
+    from rl_environment.experiments.hardware_execution_manifest import manifest
+    execution=manifest(tmp_path/"study")
+    assert execution["maximum_registered_hls_calls"]==result["protocol_coverage"]["maximum_registered_hls_calls"]
+    assert execution["maximum_registered_vivado_calls"]==result["protocol_coverage"]["separate_max_vivado_calls"]
+    assert "search.frequency.report" in {r["id"] for r in execution["stages"]}

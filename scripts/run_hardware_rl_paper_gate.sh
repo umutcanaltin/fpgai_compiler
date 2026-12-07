@@ -22,5 +22,9 @@ python -m rl_environment.runtime_contract
 python -m rl_environment.experiments.hardware_paper_setup --root "$root" "$@"
 python -m rl_environment.experiments.hardware_paper_setup --root "$root" --status
 # Reconcile every registered phase and tool budget before native execution.
-python -m rl_environment.experiments.hardware_execution_manifest --root "$root" > "$root/execution_manifest.json"
+manifest_tmp="$(mktemp "$root/.execution_manifest.XXXXXX")"
+trap 'rm -f -- "$manifest_tmp"' EXIT
+python -m rl_environment.experiments.hardware_execution_manifest --root "$root" > "$manifest_tmp"
+mv -- "$manifest_tmp" "$root/execution_manifest.json"
+trap - EXIT
 echo "Source-only gate completed. Original native smoke and training remain unauthorized."

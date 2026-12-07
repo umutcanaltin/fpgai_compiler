@@ -65,9 +65,13 @@ def test_macro_train_resume_and_readonly_exact_replay(tmp_path,monkeypatch):
         resumed=macro.train(*args,tmp_path/"segmented",acceptance,1,resume=True)
         assert continuous["policy_sha256"]==resumed["policy_sha256"]
         assert len(attempted)==len(set(attempted))==4
-        corpus=[]
-        audit=macro.audit(*args,tmp_path/"segmented",acceptance,collector=corpus)
-        assert audit==resumed and len(attempted)==4 and len(corpus)==2
+        corpus=[];diagnostics=[]
+        audit=macro.audit(*args,tmp_path/"segmented",acceptance,collector=corpus,diagnostics=diagnostics)
+        assert audit==resumed and len(attempted)==4 and len(corpus)==2 and len(diagnostics)==2
+        from rl_environment.evaluation.hardware_macro_diagnostics import summarize_macro_training
+        curves=summarize_macro_training([job],diagnostics)
+        assert [row["cumulative_native_calls"] for row in curves]==[1,2]
+        assert all(row["qualified_fraction"]==1. for row in curves)
         from rl_environment.evaluation.hardware_qor_surrogate import fit,score,model_digest
         from rl_environment.evaluation.hardware_warm_start import random_source_pool
         predictor,receipt=fit(corpus,seed=111,reference_ns=10000.)
@@ -86,9 +90,25 @@ def test_macro_train_resume_and_readonly_exact_replay(tmp_path,monkeypatch):
         record=tmp_path/"segmented"/job["id"]/"episode_000001"/"trial.json"
         value=json.loads(record.read_text());value["reward"]=999.
         record.write_text(json.dumps(value))
-        rejected=[]
+        rejected=[];rejected_diagnostics=[]
         with pytest.raises(ValueError,match="gradient/receipt"):
-            macro.audit(*args,tmp_path/"segmented",acceptance,collector=rejected)
-        assert not rejected and len(attempted)==4
+            macro.audit(*args,tmp_path/"segmented",acceptance,collector=rejected,diagnostics=rejected_diagnostics)
+        assert not rejected and not rejected_diagnostics and len(attempted)==4
     finally:
         torch.set_num_threads(threads)
+
+
+def test_family_checkpoint_provenance_excludes_untrained_graphs(tmp_path,monkeypatch):
+    manifest=make_demo_catalog(tmp_path/"catalog",clock_ns=32.)
+    tasks=campaign.read_tasks(manifest)
+    source=next(t for t in tasks if t.id=="train_dense_mlp")
+    job={"id":"s111_family_dense_matmul_train","seed":111,"source_family":"dense_matmul",
+         "representation_variant":"full","schedule":[source.id],"native_calls":1}
+    monkeypatch.setattr(macro,"_runtime_identity",lambda:{"fixture":True})
+    saved={"source_revision_sha":"a"*40}
+    source_job={"plan":{"reward_mode":"dense_latency","reward_reference_ns":10000.,"network_regime":"cross_family"}}
+    receipt=macro._checkpoint_provenance(saved,tasks,job,source_job,"initial")
+    assert receipt["network_regime"]=="family" and receipt["training_source_family"]=="dense_matmul"
+    assert receipt["actual_training_task_ids"]==[source.id]
+    assert set(receipt["training_graph_sha256_by_task"])=={source.id}
+    assert [r["id"] for r in receipt["task_manifest_provenance"] if r["split"]=="train"]==[source.id]

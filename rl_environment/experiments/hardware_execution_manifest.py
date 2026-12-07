@@ -13,7 +13,7 @@ def _json(path):
     return json.loads(_regular_file(Path(path)).read_text())
 
 
-def manifest(root):
+def manifest(root,*,include_inventory=False):
     root=Path(root).expanduser().absolute()
     checked=readiness(root)
     setup=_json(root/"setup.json")
@@ -29,17 +29,20 @@ def manifest(root):
         if "device_transfer" in supplements:transfers[name]=_json(folder/"device_transfer"/"transfer.json")
         if "external_hls4ml" in supplements:externals[name]=_json(folder/"external_hls4ml"/"external.json")
     result=build_execution_manifest(root,setup,plans,transfers=transfers,externals=externals)
-    return {**result,"source_revision_sha":setup["source_revision_sha"],"setup_root":str(root),
+    doc={**result,"source_revision_sha":setup["source_revision_sha"],"setup_root":str(root),
             "source_registration_verified":True,"native_readiness_not_proven":True}
+    if include_inventory:doc["current_readiness_inventory"]=checked
+    return doc
 
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root",required=True);parser.add_argument("--run-stage")
+    parser.add_argument("--root",required=True)
+    modes=parser.add_mutually_exclusive_group();modes.add_argument("--run-stage");modes.add_argument("--status",action="store_true",help="Include current phase inventories and smoke-based capacity")
     parser.add_argument("--authorize-calls",type=int);parser.add_argument("--case-id")
     a=parser.parse_args(argv)
     try:
-        doc=manifest(a.root)
+        doc=manifest(a.root,include_inventory=a.status)
         if not a.run_stage:
             if a.authorize_calls is not None or a.case_id is not None:raise ValueError("Manifest is read-only")
             print(json.dumps(doc,indent=2,sort_keys=True,allow_nan=False));return 0
