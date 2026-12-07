@@ -9,6 +9,12 @@ REPORT="""1. checking no_clock (0)
 4. checking unconstrained_internal_endpoints (0)
 5. checking loops (0)
 6. checking latch_loops (0)
+7. checking constant_clock (0)
+8. checking pulse_width_clock (1)
+9. checking no_input_delay (4)
+10. checking no_output_delay (3)
+11. checking partial_input_delay (0)
+12. checking partial_output_delay (0)
 | Design Timing Summary
 WNS(ns) TNS(ns) TNS Failing Endpoints TNS Total Endpoints WHS(ns) THS(ns) THS Failing Endpoints THS Total Endpoints WPWS(ns) TPWS(ns) TPWS Failing Endpoints TPWS Total Endpoints
 ------- ------- ------- -------
@@ -21,6 +27,10 @@ def test_full_internal_timing_and_clock():
     result=parse_internal_timing(REPORT,requested_period_ns=10.)
     assert result["internal_timing_met"]
     assert not result["board_timing_qualified"]
+    assert result["check_timing_counts"]["no_input_delay"]==4
+    prefix=REPORT.split("| Design Timing Summary")[0]
+    assert parse_internal_timing(prefix+REPORT,requested_period_ns=10.)["internal_timing_met"]
+    with pytest.raises(ValueError,match="conflicting"):parse_internal_timing(prefix.replace("no_clock (0)","no_clock (1)")+REPORT,requested_period_ns=10.)
     for change in (REPORT.replace("0.040 0.000 0 200","-0.040 -0.040 1 200"),
                    REPORT.replace("1.500 0.000 0 80","-0.500 -0.500 1 80"),
                    REPORT.replace("no_clock (0)","no_clock (1)"),

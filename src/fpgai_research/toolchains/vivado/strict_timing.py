@@ -4,6 +4,7 @@ import re
 
 _FIELDS=("WNS","TNS","WHS","THS","WPWS","TPWS")
 _CHECKS=("no_clock","unconstrained_internal_endpoints","multiple_clock","loops","generated_clocks","latch_loops")
+_DISCLOSED_CHECKS=("constant_clock","pulse_width_clock","no_input_delay","no_output_delay","partial_input_delay","partial_output_delay")
 _NUMBER=r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)"
 
 def parse_internal_timing(text,*,requested_period_ns):
@@ -42,15 +43,17 @@ def parse_internal_timing(text,*,requested_period_ns):
                        "met":worst>=0 and total==0 and fail==0}
     checks={}
     prefix=text[:starts[0].start()]
-    for key in _CHECKS:
+    for key in (*_CHECKS,*_DISCLOSED_CHECKS):
         hits=re.findall(r"^\s*(?:\d+\.\s*)?checking\s+"+key+r"\s+\((\d+)\)\s*$",prefix,re.M|re.I)
-        if len(hits)!=1:raise ValueError("Missing or repeated check_timing count: "+key)
+        # Vivado prints each count in its table of contents and details.
+        if len(hits) not in (1,2) or len(set(hits))!=1:
+            raise ValueError("Missing or conflicting check_timing count: "+key)
         checks[key]=int(hits[0])
     records=re.findall(r"^FPGAI_OOC_CLOCK_V1\s+(\d+)\s+(\d+)\s+(\S+)\s+("+_NUMBER+r")\s*$",text,re.M)
     if len(records)!=1:raise ValueError("Missing unique routed clock-object record")
     count,port_count,name,period=records[0];period=float(period)
     clock_ok=int(count)==1 and int(port_count)==1 and name=="research_clock" and abs(period-requested_period_ns)<1e-6
-    met=clock_ok and all(v["met"] for v in metrics.values()) and all(v==0 for v in checks.values())
+    met=clock_ok and all(v["met"] for v in metrics.values()) and all(checks[k]==0 for k in _CHECKS) and checks["partial_input_delay"]==0 and checks["partial_output_delay"]==0
     return {"schema":"fpgai-research/internal-ooc-timing/v1","metrics":metrics,"check_timing_counts":checks,
             "observed_clock_period_ns":period,"clock_count":int(count),"port_clock_count":int(port_count),
             "clock_identity_matches":clock_ok,"internal_timing_met":met,
