@@ -3,7 +3,11 @@ from dataclasses import asdict, replace
 import numpy as np
 from ..clock_actions import normalize_clock_period_ns
 
-ARMS=("cold_search","untrained_init_search","trained_init_search","trained_init_policy","macro_trained_init_search")
+ARMS=("cold_search","untrained_init_search","trained_init_search","trained_init_policy","macro_trained_init_search",
+      "cold_bottleneck","untrained_init_bottleneck","macro_trained_init_bottleneck")
+COLD_ARMS=frozenset(("cold_search","cold_bottleneck"))
+MACRO_ARMS=frozenset(("macro_trained_init_search","macro_trained_init_bottleneck"))
+BOTTLENECK_ARMS=frozenset(("cold_bottleneck","untrained_init_bottleneck","macro_trained_init_bottleneck"))
 MAX_INITIAL_EDITS=32
 MAX_PROPOSALS=64
 
@@ -12,8 +16,13 @@ def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, cal
     enabled=profile in ("full","smoke") and clock_regime=="search" and reward_mode=="dense_latency"
     split="validation" if profile=="smoke" else "test"
     ids=sorted(t.id for t in tasks if t.split==split and t.trained_mnist_directory is None) if enabled else []
+    long_calls=calls*(3 if profile=="full" else 2)
+    if enabled and not 1<=calls<=long_calls<=100:
+        raise ValueError("Invalid warm-start native budget")
     jobs=[{"id":f"s{s}_{arm}","seed":s,"arm":arm,"task_ids":ids,
-           "native_calls":len(ids)*calls} for s in seeds for arm in ARMS] if enabled else []
+           "calls_per_task":long_calls if arm in COLD_ARMS else calls,
+           "native_calls":len(ids)*(long_calls if arm in COLD_ARMS else calls)}
+          for s in seeds for arm in ARMS] if enabled else []
     train=sorted(t.id for t in tasks if t.split=="train") if enabled else []
     train_jobs=[]
     for seed in seeds if enabled else ():
@@ -30,7 +39,11 @@ def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, cal
             "source_initializer_edits":"min(32,max(4,2*compute_operator_count))",
             "initializer_architecture_edits_only_with_joint_clock":True,
             "initializer_native_feedback":False,"initializer_policy_updates":False,
-            "refinement":"incumbent_coordinate_random_same_seed_and_rule",
+            "refinement":"incumbent_coordinate_random_or_audited_bottleneck_same_seed_and_rule",
+            "extended_cold_calls_per_task":long_calls,"equal_budget_cold_prefix":calls,
+            "extended_reference_is_offline_not_global_optimum":True,
+            "primary_hybrid_contrasts":[["cold_search","macro_trained_init_search"],["cold_bottleneck","macro_trained_init_bottleneck"]],
+            "informed_control_is_not_external_AutoDSE":True,
             "first_candidate_counts_as_native_call":True,"calls_per_task":calls,
             "jobs":jobs,"max_native_calls":training+evaluation,
             "existing_incremental_ppo_separate":True,"global_optimum_claimed":False}
@@ -96,6 +109,38 @@ def coordinate_refinement(env, observation, rng):
             yield idx,normalize_clock_period_ns(float(np.clip(clock,low,high)),decimals=2)
     result=_novel(env,proposals(),env.visited)
     if result is None:raise RuntimeError("Refinement exhausted bounded source proposals; no native retry")
+    return result
+
+
+def bottleneck_refinement(env, observation, rng):
+    """Audited whole-top pressure heuristic, not AutoDSE reproduction.
+
+    Use the same candidate pool, exploration and tie rule for every initializer.
+    Score only compiler-legal actions using the matching incumbent audit.
+    """
+    from ..agents.hardware_bottleneck import bottleneck_scores
+    if env.last_audit is None:
+        raise ValueError("Bottleneck refinement requires original incumbent audit")
+    if env.last_audit.get("state_sha256")!=env.current.state_sha256:
+        raise ValueError("Bottleneck audit does not match refinement base")
+    allowed=np.flatnonzero(observation["action_mask"])
+    if not len(allowed):raise ValueError("No source-legal refinement action")
+    low,high=map(float,observation["clock_bounds_ns"])
+    pool=[]
+    for _ in range(MAX_PROPOSALS):
+        idx=int(rng.choice(allowed))
+        if rng.random()<.25:clock=rng.uniform(low,high)
+        else:clock=env.current.clock_ns*rng.choice([.8,.9,1.,1.1,1.25])
+        action=(idx,normalize_clock_period_ns(float(np.clip(clock,low,high)),decimals=2))
+        if action not in pool:pool.append(action)
+    # A full random permutation breaks score ties reproducibly and retains
+    # exploration even when the heuristic has systematic bias.
+    order=rng.permutation(len(pool)).tolist()
+    if rng.random()>=.25:
+        scores=bottleneck_scores(observation,pool,env.last_audit)
+        order.sort(key=lambda i:-float(scores[i]))
+    result=_novel(env,(pool[i] for i in order),env.visited)
+    if result is None:raise RuntimeError("Bottleneck refinement exhausted source proposals; no native retry")
     return result
 
 

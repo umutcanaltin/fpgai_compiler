@@ -1,0 +1,26 @@
+# Literature-driven experiment design (7 December 2026)
+
+This is a targeted related-work review, not a systematic review or evidence of first-in-field novelty. The primary hypothesis is that a frozen graph-conditioned policy can propose a complete legal architecture for an unseen neural network before its first HLS call, and thereby reduce subsequent synthesis search while preserving qualified whole-top latency. Clock, per-operator parallelism and pipeline decisions are joint variables. A frequency-only objective is a secondary diagnostic. Real native HLS and routed evidence are distinguished; no claim that HLS estimate is measured FPGA execution latency.
+
+| Work | Mechanism | Required comparison/lesson |
+|---|---|---|
+| AutoDSE, FPGA 2021 / TODAES 2022, https://doi.org/10.1145/3431920.3439464 and https://doi.org/10.1145/3494534 | Bottleneck-guided coordinate optimization | Matched informed-search rule from cold, untrained and learned starts. Internal pressure heuristic is NOT AutoDSE. External reproduction remains separate. |
+| ERDSE, 2021, https://doi.org/10.1016/j.gvc.2021.200024 | REINFORCE-derived CNN architecture optimization | RL algorithm alone is not novelty; compare REINFORCE and PPO, report actual original sample costs. |
+| Automated Accelerator Optimization Aided by Graph Neural Networks, DAC 2022, https://github.com/UCLA-VAST/GNN-DSE | GNN as HLS QoR surrogate | Distinguish our directly sampled policy from surrogate-guided search. A matched learned surrogate baseline remains an important missing external-style control. |
+| Improving GNN-Based Accelerator Design Automation with Meta Learning, DAC 2022, https://dblp.org/rec/conf/dac/BaiSSC22 | Meta-learning for transfer | Distinguish zero-native-feedback frozen initialization from few-shot adaptation. |
+| GNN4HLS, TODAES, https://doi.org/10.1145/3570925 | Hybrid control/dataflow graphs, supervised QoR prediction, transfer | Hold out graph structures, not only weights, compare representation ablations. |
+| HARP, ICCAD 2023, https://ieeexplore.ieee.org/document/10323853 | Hierarchical graph + pragma representation | Compiler-derived dependency and mapping features need an ablation; not a reproduction of HARP. |
+| HLSyn, NeurIPS 2023, https://papers.neurips.cc/paper_files/paper/2023/hash/8dfc3a2720a4112243a285b98e0d4415-Abstract-Datasets_and_Benchmarks.html | 42 programs, over 42,000 labeled designs | Publish reproducible workload manifests and structure disjointness. Kernel benchmark is not an ONNX network benchmark and cannot directly supply our reward. |
+| Efficient Task Transfer for HLS DSE, ICCAD 2024, https://arxiv.org/abs/2408.13270 | Active-CEM model-based task transfer across toolchains | Match target evaluation budgets; compare first candidate and final quality; disclose training cost and adaptation scope. |
+| Hierarchical Mixture of Experts, AAAI 2025, https://doi.org/10.1609/AAAI.V39I17.34033 | Domain generalization for HLS QoR prediction | Report unseen topologies and family strata rather than aggregate alone. |
+| SENNA, 2025, https://doi.org/10.1145/3705731 | Evolutionary joint hardware/software DSE | Evolutionary/elite control in main study, common constraints. |
+| FastTuner, 2026, https://doi.org/10.1145/3779423 | GNN/Transformer RL for unseen physical-design configurations | Do not claim first use of GNN+RL on unseen designs. Clarify our semantic network-level compilation and hardware objective. |
+| PatternDSE, 2026 preprint, https://arxiv.org/abs/2607.15068 | Pattern-guided FPGA kernel DSE | Compare informed heuristics, not only random. |
+
+## Preregistered analysis
+
+- Primary hybrid comparisons: macro-trained initializer plus coordinate refinement versus cold coordinate; macro-trained initializer plus bottleneck refinement versus cold bottleneck, same first ten native calls. Include untrained initializers, incremental PPO, and PPO-only refinement controls. Do not select the best treatment on test.
+- Secondary long-budget comparison: each cold baseline receives thirty calls, learned arms ten. Compare first attainment of 1.00/1.05/1.10 times the longer cold reference's final qualified latency. This is a finite observed reference, not global optimum. Censor failures and retain missing reference targets.
+- Report feasible first candidate, best-so-far latency, resource/timing/numerical qualification, paired wins, geometric latency ratios conditional on both feasible, topology/family strata, source proposal counts and recorded vendor seconds. Five independent seed and graph clusters, exploratory intervals not simultaneous.
+- Report amortization per trained policy/seed. The training-call break-even is conditional on complete target success and positive mean savings; no claim of guaranteed savings or measured total wall time. Separate development, training, smoke, and evaluation calls.
+- Remaining research gaps: original tool-qualified end-to-end run; larger real trained network coverage and held-out families; external AutoDSE/HARP/Active-CEM or fair equivalent learned-surrogate control; full setup/hold/pulse-width timing and routed selected hybrid architectures; benchmark release and independently reproducible plots. Do not report literature speedup numbers as FPGAI results.

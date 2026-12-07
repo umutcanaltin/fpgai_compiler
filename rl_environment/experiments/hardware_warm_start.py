@@ -13,10 +13,12 @@ from ..agents.hardware_algorithms import create_hardware_method
 from ..environments.hardware_gym import _validated_native_result
 from ..environments.hardware_space import COMPUTE_KINDS
 from ..infrastructure.hardware_native import execute_native_case, audit_native_case, planned_case
-from ..evaluation.hardware_warm_start import source_initialize, coordinate_refinement, frozen_refinement
-from ..evaluation.hardware_statistics import paired_budget_rows
+from ..evaluation.hardware_warm_start import (source_initialize, coordinate_refinement, frozen_refinement,
+    bottleneck_refinement, COLD_ARMS, MACRO_ARMS, BOTTLENECK_ARMS)
+from ..evaluation.hardware_statistics import paired_budget_rows, summarize_budget
+from ..evaluation.hardware_extended_efficiency import extended_efficiency_rows, summarize_extended_efficiency, amortization_rows
 from ..evaluation.hardware_search_efficiency import efficiency_rows, summarize_efficiency, TARGET_FACTORS
-from .hardware_report import _csv
+from .hardware_report import _csv, _vendor_seconds
 from ..reward import hardware_trial_reward
 
 SCHEMA="fpgai-research/rl-warm-start/v1"
@@ -62,14 +64,14 @@ def _agent(saved,tasks,job,source_job,macro_checkpoint=None):
         message_passing=p["message_passing"],use_trial_history=p["trial_history"],use_contract_features=p["contract_features"])
     initial=_policy_digest(agent)
     manifest=None
-    if job["arm"].startswith("trained_") or job["arm"]=="macro_trained_init_search":
-        checkpoint=macro_checkpoint if job["arm"]=="macro_trained_init_search" else p["checkpoint_loaded_for_frozen_evaluation"]
+    if job["arm"].startswith("trained_") or job["arm"] in MACRO_ARMS:
+        checkpoint=macro_checkpoint if job["arm"] in MACRO_ARMS else p["checkpoint_loaded_for_frozen_evaluation"]
         if checkpoint is None:raise ValueError("Missing audited macro checkpoint")
         manifest=agent.load_private(checkpoint,load_optimizer=False)
         _validate_frozen_checkpoint(manifest,plan=p,schedule=[t for t in tasks if t.split==p["split"]],source_rev=saved["source_revision_sha"])
         if manifest["initial_policy_sha256"]!=initial or manifest["seed"]!=job["seed"] or manifest["reward_mode"]!=saved["options"]["reward_mode"]:
             raise ValueError("Warm-start checkpoint initialization/objective mismatch")
-        if job["arm"]=="macro_trained_init_search" and manifest.get("learning_mode")!="terminal_reward_source_macro":
+        if job["arm"] in MACRO_ARMS and manifest.get("learning_mode")!="terminal_reward_source_macro":
             raise ValueError("Warm-start checkpoint initialization/objective mismatch")
     return agent,{"initial_policy_sha256":initial,"frozen_policy_sha256":_policy_digest(agent),"checkpoint_manifest":manifest}
 
@@ -86,14 +88,14 @@ def _episode(saved,job,task,agent,root,*,run,acceptance,calls):
         obs,_=env.reset(seed=seed)
         frozen=_policy_digest(agent)
         depth=min(32,max(4,2*sum(op.kind in COMPUTE_KINDS for op in env.initial.model.operators)))
-        if job["arm"]=="cold_search":
+        if job["arm"] in COLD_ARMS:
             state,trace=env.initial,[]
         else:
             state,trace=source_initialize(env,agent,obs,edits=depth)
         initial=_canonical({"schema":SCHEMA,"task_id":task.id,"arm":job["arm"],"initial_state_sha256":env.initial.state_sha256,
             "suggested_state_sha256":state.state_sha256,"suggested_clock_ns":state.clock_ns,
             "suggested_requests":[asdict(x) for x in state.requests],"source_edits":trace,
-            "max_source_edits":0 if job["arm"]=="cold_search" else depth,"native_calls_before_suggestion":0,
+            "max_source_edits":0 if job["arm"] in COLD_ARMS else depth,"native_calls_before_suggestion":0,
             "source_legal_not_native_qualified":True})
         if run:
             root.mkdir(parents=True,exist_ok=False)
@@ -108,8 +110,9 @@ def _episode(saved,job,task,agent,root,*,run,acceptance,calls):
                     env.current=best_state or state
                     env.last_audit=best_audit if best_state is not None else env.last_audit
                 obs=env._observation()
-                state,proposal=(frozen_refinement(env,obs,agent) if job["arm"]=="trained_init_policy"
-                                else coordinate_refinement(env,obs,rng))
+                if job["arm"]=="trained_init_policy":state,proposal=frozen_refinement(env,obs,agent)
+                elif job["arm"] in BOTTLENECK_ARMS:state,proposal=bottleneck_refinement(env,obs,rng)
+                else:state,proposal=coordinate_refinement(env,obs,rng)
             if state.state_sha256 in env.visited:raise ValueError("Repeated synthesized warm-start state")
             case=root/f"case_{step:04d}"
             planned=planned_case(state,env.samples)
@@ -158,7 +161,7 @@ def _job(saved,root,tasks,reg,job,acceptance,source_job,*,run,macro_checkpoint=N
     for task_id in job["task_ids"]:
         if (dest/task_id).is_symlink():raise ValueError("Unsafe warm-start episode root")
         rows[task_id]=_episode(saved,job,by_task[task_id],agent,dest/task_id,run=run,
-                               acceptance=acceptance,calls=reg["calls_per_task"])
+                               acceptance=acceptance,calls=job["calls_per_task"])
     if set(p.name for p in dest.iterdir())!={"job.json",*job["task_ids"]}:
         raise ValueError("Unexpected warm-start job artifacts")
     return rows
@@ -232,17 +235,51 @@ def report(saved,root,output,*,smoke_root=None):
     runs={}
     for job in reg["jobs"]:
         runs[job["id"]]=_job(saved,root,tasks,reg,job,acceptance,sources[job["seed"]],run=False,macro_checkpoint=checkpoints[job["seed"]])
-    curves=[];eff=[];summaries=[]
+    curves=[];eff=[];summaries=[];extended=[];equal_summary=[];strata_summary=[]
+    calls=reg["calls_per_task"];long_calls=reg["extended_cold_calls_per_task"]
+    contrasts=[("cold_search",arm) for arm in ("untrained_init_search","trained_init_search","trained_init_policy","macro_trained_init_search","cold_bottleneck")]
+    contrasts.extend([("untrained_init_search","trained_init_search"),("untrained_init_search","macro_trained_init_search"),
+                      ("trained_init_policy","trained_init_search"),("trained_init_search","macro_trained_init_search"),
+                      ("cold_bottleneck","untrained_init_bottleneck"),("cold_bottleneck","macro_trained_init_bottleneck"),
+                      ("untrained_init_bottleneck","macro_trained_init_bottleneck"),("macro_trained_init_search","macro_trained_init_bottleneck")])
     for seed in saved["options"]["seeds"]:
-        for arm in reg["arms"][1:]:
-            curves.extend(paired_budget_rows(runs[f"s{seed}_cold_search"],runs[f"s{seed}_{arm}"],
-                seed=seed,split=reg["split"],baseline_label="cold_search",candidate_label=arm,calls=reg["calls_per_task"]))
-        curves.extend(paired_budget_rows(runs[f"s{seed}_untrained_init_search"],runs[f"s{seed}_trained_init_search"],
-                seed=seed,split=reg["split"],baseline_label="untrained_init_search",candidate_label="trained_init_search",calls=reg["calls_per_task"]))
-        curves.extend(paired_budget_rows(runs[f"s{seed}_trained_init_policy"],runs[f"s{seed}_trained_init_search"],
-                seed=seed,split=reg["split"],baseline_label="trained_init_policy",candidate_label="trained_init_search",calls=reg["calls_per_task"]))
-        curves.extend(paired_budget_rows(runs[f"s{seed}_trained_init_search"],runs[f"s{seed}_macro_trained_init_search"],
-                seed=seed,split=reg["split"],baseline_label="trained_init_search",candidate_label="macro_trained_init_search",calls=reg["calls_per_task"]))
+        for baseline,candidate in contrasts:
+            a,b=(runs[f"s{seed}_{arm}"] for arm in (baseline,candidate))
+            curves.extend(paired_budget_rows({k:v[:calls] for k,v in a.items()},{k:v[:calls] for k,v in b.items()},
+                seed=seed,split=reg["split"],baseline_label=baseline,candidate_label=candidate,calls=calls))
+            if baseline in COLD_ARMS and candidate not in COLD_ARMS:
+                extended.extend(extended_efficiency_rows(a,b,seed=seed,split=reg["split"],baseline=baseline,candidate=candidate,
+                    baseline_calls=long_calls,candidate_calls=calls))
+    seeds=saved["options"]["seeds"];tasks_ids=reg["jobs"][0]["task_ids"]
+    for baseline,candidate in contrasts:
+        for budget in range(1,calls+1):
+            values=[r for r in curves if (r["baseline"],r["candidate"],r["budget"])==(baseline,candidate,budget)]
+            primary=[baseline,candidate] in reg["primary_hybrid_contrasts"] and budget==calls and reg["split"]=="test"
+            stats=summarize_budget(values,expected_seeds=seeds,expected_tasks=tasks_ids,request_intervals=primary)
+            if stats is None:raise ValueError("Incomplete equal-budget warm-start cohort")
+            equal_summary.append({"baseline":baseline,"candidate":candidate,"budget":budget,"primary":primary,**stats})
+            if budget==calls and [baseline,candidate] in reg["primary_hybrid_contrasts"]:
+                for dimension,labels in (("ordered_topology",saved["heldout_topology_stratum_by_task"]),("operator_family",saved["operator_family_by_task"])):
+                    for label in sorted({labels[k] for k in tasks_ids}):
+                        subset=[k for k in tasks_ids if labels[k]==label]
+                        stats=summarize_budget([r for r in values if r["task_id"] in subset],expected_seeds=seeds,expected_tasks=subset,request_intervals=False)
+                        strata_summary.append({"baseline":baseline,"candidate":candidate,"budget":budget,"dimension":dimension,"stratum":label,**stats})
+    extended_summary=[]
+    for baseline,candidate in sorted({(x["baseline"],x["candidate"]) for x in extended}):
+        for factor in TARGET_FACTORS:
+            stats=summarize_extended_efficiency([x for x in extended if (x["baseline"],x["candidate"],x["target_factor"])==(baseline,candidate,factor)],
+                expected_seeds=seeds,expected_tasks=tasks_ids)
+            extended_summary.append({"baseline":baseline,"candidate":candidate,"target_factor":factor,**stats})
+    training_costs=[]
+    for seed in seeds:
+        train_job=next(j for j in reg["macro_training_jobs"] if j["seed"]==seed)
+        incremental=next(j for j in saved["jobs"] if j["id"]==f"s{seed}_ppo_train")
+        from .hardware_campaign import _read_jsonl
+        inc_trials=_read_jsonl(Path(incremental["root"])/"trials.jsonl")
+        macro_trials=[{"native_case":str(root/train_job["id"]/f"episode_{i:06d}"/"case")} for i in range(train_job["native_calls"])]
+        training_costs.extend([{"seed":seed,"kind":"incremental","native_calls":len(inc_trials),"vendor_seconds":_vendor_seconds(inc_trials)},
+            {"seed":seed,"kind":"macro","native_calls":len(macro_trials),"vendor_seconds":_vendor_seconds(macro_trials)}])
+    amortization=amortization_rows(extended,training_costs,expected_seeds=seeds,expected_tasks=tasks_ids)
     eff=efficiency_rows(curves,calls=reg["calls_per_task"])
     for baseline,candidate in sorted({(x["baseline"],x["candidate"]) for x in eff}):
         for factor in TARGET_FACTORS:
@@ -256,9 +293,17 @@ def report(saved,root,output,*,smoke_root=None):
     output.mkdir(parents=True,exist_ok=False)
     _csv(output/"matched_budget_curves.csv",curves);_csv(output/"search_efficiency_trials.csv",eff)
     _csv(output/"search_efficiency_summary.csv",summaries)
+    _csv(output/"equal_budget_summary.csv",equal_summary)
+    _csv(output/"heldout_strata.csv",strata_summary)
+    _csv(output/"extended_budget_trials.csv",extended)
+    _csv(output/"extended_budget_summary.csv",extended_summary)
+    _csv(output/"training_costs.csv",training_costs)
+    _csv(output/"training_amortization.csv",amortization)
     result={"schema":SCHEMA,"complete_matched_cohort":True,"original_native_calls":reg["max_native_calls"],
             "native_calls_by_report":0,"macro_training_native_calls":reg["macro_training_native_calls"],
             "evaluation_native_calls":reg["evaluation_native_calls"],"endpoints":summaries,"split":reg["split"],
+            "extended_budget_endpoints":extended_summary,"training_amortization":amortization,
+            "equal_budget_primary_endpoints":[r for r in equal_summary if r["primary"]],
             "warm_smoke_acceptance":smoke_receipt,"global_optimum_claimed":False}
     _write_json_new(output/"summary.json",result);return result
 
