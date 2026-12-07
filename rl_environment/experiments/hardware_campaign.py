@@ -524,9 +524,37 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                         "rejected_source_proposals": rejected,
                     })
                 walk = source_novel_walk(env.initial, steps=calls_per_episode, max_actions=MAX_ACTIONS-1)
+                warm_preflight=None
+                if clock_regime=="search" and reward_mode=="dense_latency":
+                    from ..evaluation.hardware_warm_start import source_initialize, sampled_source_initialize
+                    from ..environments.hardware_space import COMPUTE_KINDS
+                    representative=next((p for p in configs.values() if p["method"]=="ppo" and
+                        p["message_passing"] and p["trial_history"] and p["contract_features"]),None)
+                    if representative is not None:
+                        with torch.random.fork_rng(devices=[]):
+                            warm_agent=create_hardware_method("ppo",seed=representative["seed"],hidden=representative["hidden"],
+                                ppo_epochs=representative["ppo_epochs"] or 3,ppo_clip=representative["ppo_clip"] or .2)
+                            digest=_policy_digest(warm_agent)
+                            depth=min(32,max(4,2*sum(op.kind in COMPUTE_KINDS for op in env.initial.model.operators)))
+                            fresh,_=env.reset(seed=representative["seed"])
+                            greedy,greedy_trace=source_initialize(env,warm_agent,fresh,edits=depth)
+                            package_check(greedy)
+                            fresh,_=env.reset(seed=representative["seed"])
+                            with torch.no_grad():
+                                sampled,sampled_trace,tape=sampled_source_initialize(env,warm_agent,fresh,edits=depth)
+                            package_check(sampled)
+                            if (sum(x["accepted"] for x in sampled_trace)!=depth or
+                                not bool(torch.isfinite(tape.log_probability)) or
+                                _policy_digest(warm_agent)!=digest or warm_agent.updates!=0 or env.calls or env.history):
+                                raise RuntimeError("Warm-start preflight violated source-only macro contract")
+                            warm_preflight={"representative_seed":representative["seed"],"max_source_edits":depth,
+                                "greedy_state_sha256":greedy.state_sha256,"greedy_accepted_edits":len(greedy_trace),
+                                "sampled_state_sha256":sampled.state_sha256,"sampled_accepted_edits":depth,
+                                "sampled_proposal_draws":len(sampled_trace),"native_vitis_calls":0,"policy_updates":0}
                 checks.append({
                     "task_id": task.id, "source_actions": len(allowed),
                     "source_only_novel_walk": walk,
+                    "source_only_warm_start": warm_preflight,
                     "fresh_policy_proposals": policy_checks,
                     "source_packages": list(packages.values()),
                     "initial_host_float_check": host,

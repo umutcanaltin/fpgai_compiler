@@ -144,11 +144,13 @@ def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=
             if start!=total:raise ValueError("Macro training not independently complete")
             stop=start
         else:
-            if type(authorize) is not int or authorize<=0:raise ValueError("Exact positive macro native authorization required")
+            if type(authorize) is not int or authorize<0:raise ValueError("Exact nonnegative macro native authorization required")
+            if authorize==0 and not (resume and start==total and not (dest/"checkpoint").exists()):
+                raise ValueError("Zero calls allowed only for recovery of missing final checkpoint")
             if segment is not None and (type(segment) is not int or segment<1):raise ValueError("Positive completed-episode segment required")
             stop=min(total,start+(segment if segment is not None else total))
             if authorize!=stop-start:raise ValueError("Authorized macro calls differ from remaining segment")
-            _check_full_launch(acceptance,vitis=saved["options"]["vitis"],root=dest,calls=authorize)
+            if authorize:_check_full_launch(acceptance,vitis=saved["options"]["vitis"],root=dest,calls=authorize)
         # Reconstruct the optimizer and policy exactly from immutable original
         # source trajectories, native audits and gradient records; no vendor calls.
         for i in range(start):
@@ -174,8 +176,12 @@ def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=
 
 
 def train(saved,tasks,job,source_job,root,acceptance,authorize,*,resume=False,segment=None):
-    return _process(saved,tasks,job,source_job,root/job["id"],acceptance,
+    result=_process(saved,tasks,job,source_job,root/job["id"],acceptance,
                     authorize=authorize,resume=resume,segment=segment)
+    if result["status"]=="AUDITED_COMPLETE":
+        replay=audit(saved,tasks,job,source_job,root,acceptance)
+        if result!=replay:raise ValueError("Independent complete macro optimizer replay differs")
+    return result
 
 
 def audit(saved,tasks,job,source_job,root,acceptance):
