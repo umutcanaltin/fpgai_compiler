@@ -339,12 +339,28 @@ def collect(root,output):
                 if _sha(dest)!=digest:raise ValueError("Copied paper artifact changed")
             artifacts[ident]={"stage_result":"stages/"+ident+"/result.json","original_report_artifacts":receipt["artifacts_sha256"],
                               "limitations":receipt["limitations"]}
+        from ..evaluation.hardware_paper_tables import csv_new,physical_rows,evidence_rows,stage_budget_rows
+        physical=[];sweeps=[];references=[]
+        for item in schedule["stages"]:
+            ident=item["id"]
+            if ident.endswith(".audit") and ("followup" in ident.split(".") or "hybrid_physical" in ident.split(".")):
+                prefix=ident.rsplit(".",1)[0]
+                result=_json(stage/artifacts[ident]["stage_result"])
+                prepared=_json(stage/artifacts[prefix+".prepare"]["stage_result"])
+                a,b,c=physical_rows(ident,result,prepared);physical.extend(a);sweeps.extend(b);references.extend(c)
+        csv_new(stage/"paper_evidence_index.csv",evidence_rows(questions,artifacts))
+        csv_new(stage/"paper_stage_budget_ledger.csv",stage_budget_rows(schedule,complete))
+        csv_new(stage/"paper_physical_cases.csv",physical)
+        csv_new(stage/"paper_routed_clock_sweeps.csv",sweeps)
+        csv_new(stage/"paper_reference_cases.csv",references)
         summary={"schema":SCHEMA,"source_revision_sha":schedule["source_revision_sha"],"setup_sha256":schedule["setup_sha256"],
                  "status":"REGISTERED_RUNNERS_COMPLETED_RESULTS_INDEXED","research_questions":questions,"artifacts":artifacts,
                  "source_coverage_blockers":schedule["source_coverage_blockers"],
                  "registered_maxima":schedule["block_maxima"],
                  "authorized_hls_calls":sum(r["authorized_hls_calls"] for r in complete.values()),
                  "authorized_vivado_calls":sum(r["authorized_vivado_calls"] for r in complete.values()),
+                 "paper_table_files":["paper_evidence_index.csv","paper_stage_budget_ledger.csv","paper_physical_cases.csv",
+                                      "paper_routed_clock_sweeps.csv","paper_reference_cases.csv"],
                  "native_calls_by_collection":0,"original_audited_reports_reused":True,
                  "raw_native_evidence_reaudited_by_collection":False,"statistical_superiority_claimed":False,
                  "files_sha256":{str(p.relative_to(stage)):_sha(p) for p in sorted(stage.rglob("*")) if p.is_file()}}
