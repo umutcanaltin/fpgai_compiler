@@ -143,9 +143,14 @@ def stage_argv(stage,*,authorize=None,case=None):
     if mode=="read_only":
         if authorize is not None or case is not None:raise ValueError("Read-only stage accepts no native authorization")
     elif mode=="case":
-        if type(authorize) is not int or authorize!=1 or budget<1 or not isinstance(case,str) or not re.fullmatch(r"[A-Za-z0-9_.-]+",case) or case in (".",".."):
-            raise ValueError("Explicit original case and exactly one native call required")
-        if "registered_case_ids" in stage and case not in stage["registered_case_ids"]:raise ValueError("Unknown registered case")
+        from .hardware_case_batch import authorized_case_ids
+        ids=authorized_case_ids([case] if isinstance(case,str) else case,authorize,maximum=budget,registered=stage.get("registered_case_ids"))
+        # Every registered dynamic-case flag supports repeatable IDs.
+        argv=stage["argv"];idx=argv.index(CASE)
+        if idx<1 or not argv[idx-1].startswith("--"):raise ValueError("Missing registered case flag")
+        flag=argv[idx-1]
+        return [*argv[:idx-1],*(arg for ident in ids for arg in (flag,ident)),
+                *[str(authorize) if a==CALLS else a for a in argv[idx+1:]]]
     elif mode=="phase":
         if case is not None or type(authorize) is not int or not 0<=authorize<=budget:
             raise ValueError("Explicit native authorization within registered maximum required")

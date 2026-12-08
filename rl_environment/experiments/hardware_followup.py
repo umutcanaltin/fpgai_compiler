@@ -1,8 +1,8 @@
 """Separate prospective reference and routed OOC follow-up.
 
 All original study jobs and tool identities must audit before selection.
-Never mutate original cases. No native execution without explicit one-case
-authorization. Unavailable selections are retained without replacement.
+Never mutate original cases. No native execution without explicit exact-case
+batch authorization. Unavailable selections are retained without replacement.
 """
 from __future__ import annotations
 import argparse
@@ -17,6 +17,7 @@ from math import isfinite
 from .hardware_experiment import _rebuild, _full_acceptance, audit_job, _case_tool_identity, _check_full_launch
 from .hardware_campaign import _environment, _regular_file, _read_jsonl, _write_json_new
 from ..evaluation.hardware_followup_selection import select_trial, routed_periods, summarize_routed_clock_sweep
+from ..evaluation.hardware_case_batch import authorized_case_ids, assert_fresh_physical
 from ..infrastructure.hardware_native import execute_native_case, audit_native_case, planned_case
 from ..environments.hardware_gym import _validated_native_result
 from fpgai_research.toolchains.vivado.project import make_vivado_tcl
@@ -178,18 +179,29 @@ def _audit_reference(case,task,saved,acceptance):
     finally:env.close()
 
 
-def run_reference(saved,root,ident,authorize):
-    if type(authorize) is not int or authorize!=1:raise ValueError("Exact one original Vitis call authorization required")
+def run_reference_batch(saved,root,ids,authorize):
+    ids=authorized_case_ids(ids,authorize)
     root,doc,tasks,acceptance=_load(saved,root)
-    if ident not in doc["reference_tasks"]:raise ValueError("Unknown preregistered reference task")
-    task=next(t for t in tasks if t.id==ident);case=root/"reference"/ident
-    if case.exists() or case.is_symlink():raise FileExistsError("Reference case already attempted; no retry")
-    _check_full_launch(acceptance,vitis=saved["options"]["vitis"],root=case,calls=1)
-    env=_reference_environment(task,saved,root)
-    try:
-        execute_native_case(case,env.initial,env.samples,vitis=saved["options"]["vitis"],timeout_seconds=saved["options"]["timeout"])
-    finally:env.close()
-    return _audit_reference(case,task,saved,acceptance)
+    authorized_case_ids(ids,authorize,registered=doc["reference_tasks"])
+    by_id={t.id:t for t in tasks}
+    for ident in ids:
+        case=root/"reference"/ident
+        if case.exists() or case.is_symlink():raise FileExistsError("Reference case already attempted; no retry")
+    if (root/"reference").is_symlink():raise ValueError("Unsafe reference root")
+    _check_full_launch(acceptance,vitis=saved["options"]["vitis"],root=root,calls=authorize)
+    result=[]
+    for ident in ids:
+        task=by_id[ident];case=root/"reference"/ident
+        env=_reference_environment(task,saved,root)
+        try:
+            execute_native_case(case,env.initial,env.samples,vitis=saved["options"]["vitis"],timeout_seconds=saved["options"]["timeout"])
+        finally:env.close()
+        result.append(_audit_reference(case,task,saved,acceptance))
+    return {"schema":SCHEMA,"completed_reference_cases":result,"authorized_vitis_calls":authorize}
+
+
+def run_reference(saved,root,ident,authorize):
+    return run_reference_batch(saved,root,[ident],authorize)["completed_reference_cases"][0]
 
 
 def _physical_result(dest,row):
@@ -220,18 +232,24 @@ def _physical_result(dest,row):
             "routed_maximum_frequency_proven":False,"physical_report":result,"internal_timing":strict_timing,"board_inference_measured":False}
 
 
-def run_physical(saved,root,ident,authorize,*,vivado="vivado",timeout=14400):
-    if type(authorize) is not int or authorize!=1:raise ValueError("Exact one original Vivado call authorization required")
+def run_physical_batch(saved,root,ids,authorize,*,vivado="vivado",timeout=14400):
+    ids=authorized_case_ids(ids,authorize)
     root,doc,_,_=_load(saved,root)
-    row=next((x for x in doc["physical_cases"] if x["id"]==ident and x["prepared"]),None)
-    if row is None:raise ValueError("Unknown or unavailable preregistered physical case")
-    return _launch_prepared(root,row,vivado=vivado,timeout=timeout)
+    lookup={r["id"]:r for r in doc["physical_cases"] if r["prepared"]}
+    authorized_case_ids(ids,authorize,registered=lookup)
+    for ident in ids:
+        _verify_inputs(root/"physical"/ident,lookup[ident])
+        assert_fresh_physical(root,ident)
+    result=[_launch_prepared(root,lookup[ident],vivado=vivado,timeout=timeout) for ident in ids]
+    return {"schema":SCHEMA,"completed_cases":result,"authorized_vivado_calls":authorize}
+
+
+def run_physical(saved,root,ident,authorize,*,vivado="vivado",timeout=14400):
+    return run_physical_batch(saved,root,[ident],authorize,vivado=vivado,timeout=timeout)["completed_cases"][0]
 
 
 def _launch_prepared(root,row,*,vivado,timeout):
-    dest=root/"physical"/row["id"];_verify_inputs(dest,row);vd=dest/"vivado"
-    if any((vd/n).exists() or (vd/n).is_symlink() for n in ("vivado_invocation.json","logs","reports",".launch.lock")):
-        raise FileExistsError("Original physical case already attempted; no retry")
+    dest=root/"physical"/row["id"];_verify_inputs(dest,row);vd=assert_fresh_physical(root,row["id"])
     # Strict stable ROM policy; no DRC waiver. Create-only launch marker.
     with (vd/".launch.lock").open("x"):
         run_vivado(dest,executable=vivado,timeout_seconds=timeout)
@@ -265,7 +283,7 @@ def main(argv=None):
     p.add_argument("--plan-file",required=True);p.add_argument("--root",required=True)
     modes=p.add_mutually_exclusive_group(required=True)
     modes.add_argument("--prepare",action="store_true");modes.add_argument("--audit",action="store_true")
-    modes.add_argument("--run-reference-task");modes.add_argument("--run-physical-case")
+    modes.add_argument("--run-reference-task",action="append");modes.add_argument("--run-physical-case",action="append")
     p.add_argument("--authorize-calls",type=int)
     p.add_argument("--vivado",default="vivado");p.add_argument("--vivado-timeout",type=int,default=14400)
     a=p.parse_args(argv)
@@ -274,8 +292,12 @@ def main(argv=None):
         if a.prepare or a.audit:
             if a.authorize_calls is not None:raise ValueError("Preparation/audit authorizes zero vendor calls")
             result=prepare(saved,a.root) if a.prepare else audit(saved,a.root)
-        elif a.run_reference_task:result=run_reference(saved,a.root,a.run_reference_task,a.authorize_calls)
-        else:result=run_physical(saved,a.root,a.run_physical_case,a.authorize_calls,vivado=a.vivado,timeout=a.vivado_timeout)
+        elif a.run_reference_task:
+            result=run_reference_batch(saved,a.root,a.run_reference_task,a.authorize_calls)
+            if len(a.run_reference_task)==1:result=result["completed_reference_cases"][0]
+        else:
+            result=run_physical_batch(saved,a.root,a.run_physical_case,a.authorize_calls,vivado=a.vivado,timeout=a.vivado_timeout)
+            if len(a.run_physical_case)==1:result=result["completed_cases"][0]
         print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
     except (OSError,ValueError,KeyError,TypeError,RuntimeError) as error:
         print(f"Follow-up stopped: {type(error).__name__}: {error}",file=sys.stderr);return 2

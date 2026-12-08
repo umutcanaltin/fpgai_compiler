@@ -164,16 +164,14 @@ def _identity(vivado):
 
 
 def run_cases(saved,warm_root,root,*,ids,authorize,smoke_warm_root=None,smoke_physical_root=None,vivado="vivado",timeout=14400):
+    from ..evaluation.hardware_case_batch import authorized_case_ids,assert_fresh_physical
+    ids=authorized_case_ids(ids,authorize)
     root,doc=_load(saved,warm_root,root,smoke_warm_root)
-    if type(authorize) is not int or authorize<1 or authorize!=len(ids) or len(set(ids))!=len(ids):
-        raise ValueError("Exact distinct physical case authorization required")
     lookup={r["id"]:r for r in doc["physical_cases"] if r["prepared"]}
-    if not set(ids)<=set(lookup):raise ValueError("Unknown or unavailable physical case")
+    authorized_case_ids(ids,authorize,registered=lookup)
     # Refuse entire requested batch if any original case is already attempted.
     for ident in ids:
-        dest=root/"physical"/ident;_verify_inputs(dest,lookup[ident]);vd=dest/"vivado"
-        if any((vd/n).exists() or (vd/n).is_symlink() for n in ("vivado_invocation.json","logs","reports",".launch.lock")):
-            raise FileExistsError("Physical case already attempted; no retry")
+        _verify_inputs(root/"physical"/ident,lookup[ident]);assert_fresh_physical(root,ident)
     measurements=[]
     accepted=_physical_smoke(saved,root,smoke_warm_root,smoke_physical_root,measurements=measurements)
     if accepted is not None:
