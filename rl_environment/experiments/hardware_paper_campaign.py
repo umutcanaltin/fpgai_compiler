@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 
 from .hardware_warm_recovery import exclusive_job
 from ..evaluation.hardware_execution_manifest import stage_argv
-from ..evaluation.hardware_paper_campaign import (SCHEMA,campaign_schedule,admit_block,check_stage_result,paper_questions)
+from ..evaluation.hardware_paper_campaign import (SCHEMA,campaign_schedule,admit_block,check_stage_result,paper_questions,validate_case_result)
 
 
 def _regular_file(path):
@@ -35,7 +35,12 @@ def _json(path):
 
 
 def _sha(path):
-    return sha256(_regular_file(Path(path)).read_bytes()).hexdigest()
+    path=Path(path)
+    if path.is_symlink() or not path.is_file():raise ValueError("Unsafe original paper artifact")
+    digest=sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda:stream.read(1024*1024),b""):digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _digest(obj):
@@ -98,6 +103,27 @@ def _last_json(text):
     raise ValueError("Original runner did not emit a final JSON object")
 
 
+def _case_ids(stage,attempt):
+    if stage["mode"]!="case":return None
+    argv=attempt["argv"] or []
+    flags={"--run-reference-task","--run-physical-case","--run-case"}
+    return [argv[i+1] for i,v in enumerate(argv) if v in flags]
+
+
+def _check_result(stage,result,attempt):
+    if stage["mode"]=="case":validate_case_result(stage,result,_case_ids(stage,attempt))
+    return check_stage_result(stage,result)
+
+
+def _journal_files(item):
+    names=[]
+    for p in sorted(item.rglob("*")):
+        if p.is_symlink():raise ValueError("Unsafe stage journal file")
+        if p.is_file() and p.name!="completed.json":names.append(str(p.relative_to(item)))
+        elif not p.is_dir() and p.name!="completed.json":raise ValueError("Unexpected stage journal artifact")
+    return {n:_sha(item/n) for n in names}
+
+
 def _journal(root,schedule):
     journal=root/"paper_campaign_journal"
     if journal.is_symlink():raise ValueError("Unsafe paper journal")
@@ -116,18 +142,18 @@ def _journal(root,schedule):
         if receipt["stage"]!=stage["id"] or receipt["stage_sha256"]!=_digest(stage):
             raise ValueError("Original stage receipt differs from registration")
         result_path=receipt.get("result_path","result.json")
-        expected={"attempt.json","stdout.log","stderr.log"}
-        if result_path=="result.json":expected.add(result_path)
-        elif result_path=="recovery/result.json":
-            expected.update(("recovery/attempt.json","recovery/stdout.log","recovery/stderr.log",result_path))
-            if (item/"result.json").exists():expected.add("result.json")
-        else:raise ValueError("Unknown stage result path")
-        if receipt["journal_files_sha256"]!={n:_sha(item/n) for n in expected}:
+        import re
+        if result_path!="result.json" and not re.fullmatch(r"recovery_[0-9]{6}/result.json",result_path):
+            raise ValueError("Unknown stage result path")
+        attempt=_json(item/"attempt.json")
+        if any(receipt.get(k)!=v for k,v in attempt.items()):
+            raise ValueError("Original stage authorization differs")
+        if receipt["journal_files_sha256"]!=_journal_files(item):
             raise ValueError("Original stage journal changed")
         if receipt["artifacts_sha256"]!=_artifacts(root,stage):
             raise ValueError("Original derived paper artifacts changed")
         result=_json(item/result_path)
-        if receipt["limitations"]!=check_stage_result(stage,result):
+        if receipt["limitations"]!=_check_result(stage,result,attempt):
             raise ValueError("Original stage coverage classification changed")
         complete[stage["id"]]=receipt
     for ident in complete:
@@ -171,9 +197,9 @@ def _execute(root,journal,stage):
     _write_json_new(dest/"attempt.json",attempt)
     print(f"Paper stage {stage['id']} (authorized {authorized} native calls); logs: {dest}",file=sys.stderr,flush=True)
     result=_invoke(dest,command,skipped,stage["id"])
-    limitations=check_stage_result(stage,result)
+    limitations=_check_result(stage,result,attempt)
     _write_json_new(dest/"result.json",result)
-    receipt={**attempt,"limitations":limitations,"journal_files_sha256":{n:_sha(dest/n) for n in ("attempt.json","stdout.log","stderr.log","result.json")},
+    receipt={**attempt,"limitations":limitations,"journal_files_sha256":_journal_files(dest),
              "artifacts_sha256":_artifacts(root,stage),"status":"ORIGINAL_RUNNER_COMPLETED",
              "receipt_is_not_independent_scientific_audit":True}
     _write_json_new(dest/"completed.json",receipt)
@@ -248,23 +274,29 @@ def reconcile_stage(root,ident):
         argv=stage.get("argv") or []
         if stage["mode"]=="phase" and ("--run-phase" in argv or "--run-smoke" in argv):
             command=stage_argv(stage,authorize=0)
-        elif stage["mode"]=="read_only" and ("--audit" in argv or "--capacity" in argv):
+        elif stage["mode"]=="case" or (stage["mode"]=="phase" and ("--run-job" in argv or "--run-case" in argv)):
+            command=["-m","rl_environment.experiments.hardware_paper_stage_recovery","--root",str(root),"--stage-id",ident]
+        elif stage["mode"]=="read_only":
+            # Original create-only report/prepare may be retried only when no
+            # original output exists. Never overwrite partial artifacts.
+            output=_arg(stage,"--report") or _arg(stage,"--output") or (_arg(stage,"--root") if ident.endswith(".prepare") else None)
+            if output and (Path(output).exists() or Path(output).is_symlink()):
+                raise ValueError("Existing original report/prepare output requires explicit investigation")
             command=stage_argv(stage)
         else:raise ValueError("This stage does not support zero-call journal reconciliation")
         dest=journal/ident;attempt=_json(dest/"attempt.json")
         if attempt["stage_sha256"]!=_digest(stage) or (dest/"completed.json").exists():
             raise ValueError("Original attempt provenance differs or partial completion receipt exists")
-        # A failed reconciliation retains its logs, too. Allow a new explicit
-        # invocation only if no prior recovery attempt was started.
-        recovery=dest/"recovery";recovery.mkdir(exist_ok=False)
+        # Every explicit attempt is create-only; earlier failed logs remain.
+        index=0
+        while (dest/f"recovery_{index:06d}").exists() or (dest/f"recovery_{index:06d}").is_symlink():index+=1
+        recovery=dest/f"recovery_{index:06d}";recovery.mkdir(exist_ok=False)
         _write_json_new(recovery/"attempt.json",{"stage":ident,"argv":command,"native_calls_authorized":0})
         result=_invoke(recovery,command,None,ident)
-        limitations=check_stage_result(stage,result)
+        limitations=_check_result(stage,result,attempt)
         _write_json_new(recovery/"result.json",result)
-        names=["attempt.json","stdout.log","stderr.log","recovery/attempt.json","recovery/stdout.log","recovery/stderr.log","recovery/result.json"]
-        if (dest/"result.json").exists():names.append("result.json")
-        receipt={**attempt,"result_path":"recovery/result.json","limitations":limitations,
-            "journal_files_sha256":{n:_sha(dest/n) for n in names},"artifacts_sha256":_artifacts(root,stage),
+        receipt={**attempt,"result_path":f"{recovery.name}/result.json","limitations":limitations,
+            "journal_files_sha256":_journal_files(dest),"artifacts_sha256":_artifacts(root,stage),
             "status":"ORIGINAL_RUNNER_COMPLETED","zero_call_reconciliation":True,
             "receipt_is_not_independent_scientific_audit":True}
         _write_json_new(dest/"completed.json",receipt)

@@ -51,8 +51,11 @@ def test_failed_stage_requires_explicit_zero_call_reconciliation(tmp_path,monkey
     with pytest.raises(RuntimeError,match="stage failed"):paper.run_block(tmp_path,"smoke",hls_max=2,vivado_max=0)
     assert paper.status(tmp_path)["blocked_attempted_stages"]==["search.smoke"]
     with pytest.raises(ValueError,match="no automatic retry"):paper.run_block(tmp_path,"smoke",hls_max=2,vivado_max=0)
+    with pytest.raises(RuntimeError,match="stage failed"):paper.reconcile_stage(tmp_path,"search.smoke")
     monkeypatch.setattr(paper.subprocess,"run",original)
     result=paper.reconcile_stage(tmp_path,"search.smoke")
     assert result["status"]=="STAGE_RECONCILED_WITH_ZERO_NATIVE_CALLS" and calls[0][-1]=="0"
     assert paper.status(tmp_path)["completed_stage_ids"]==["search.smoke"]
     assert (tmp_path/"paper_campaign_journal"/"search.smoke"/"stdout.log").read_text()==""
+    assert (tmp_path/"paper_campaign_journal"/"search.smoke"/"recovery_000000"/"stderr.log").is_file()
+    assert (tmp_path/"paper_campaign_journal"/"search.smoke"/"recovery_000001"/"result.json").is_file()

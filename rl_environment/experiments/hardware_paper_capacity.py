@@ -12,12 +12,11 @@ def _json(path):
 def _case_bytes(root):
     total=0
     for directory,dirs,files in os.walk(root,followlinks=False):
-        for name in dirs+files:
-            if (Path(directory)/name).is_symlink():raise ValueError("Symlink in original smoke evidence")
+        # Match the existing case-size estimator: count regular files, never
+        # dereference generated tool symlinks. Invocation paths are checked separately.
         for name in files:
             p=Path(directory)/name
-            if not p.is_file():raise ValueError("Nonregular original smoke artifact")
-            total+=p.stat().st_size
+            if not p.is_symlink() and p.is_file():total+=p.stat().st_size
     return total
 
 

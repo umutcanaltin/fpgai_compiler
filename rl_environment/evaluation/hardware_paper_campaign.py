@@ -43,6 +43,23 @@ def admit_block(schedule,block,completed,*,hls_max,vivado_max):
     return pending
 
 
+def validate_case_result(stage,result,ids):
+    """Match the exact original admitted case cohort, including negatives."""
+    if stage["mode"]!="case":raise ValueError("Expected case stage")
+    if len(set(ids))!=len(ids):raise ValueError("Duplicate original admitted cases")
+    if not ids:
+        if result.get("status")!="NO_PREPARED_CASES_NO_NATIVE_CALL":raise ValueError("Missing no-case receipt")
+        return
+    reference=stage["id"].endswith(".reference")
+    field="completed_reference_cases" if reference else "completed_cases"
+    rows=result.get(field,[result])
+    key="task_id" if reference else "id"
+    statuses={"AUDITED_REFERENCE"} if reference else {"STRICT_CLEAN_DRC_OOC_E4","ROUTED_OBSERVATION_NOT_STRICT_E4"}
+    if (not isinstance(rows,list) or len(rows)!=len(ids) or {r[key] for r in rows}!=set(ids)
+            or any(r["status"] not in statuses for r in rows)):
+        raise ValueError("Original admitted case cohort incomplete or unaudited")
+
+
 def check_stage_result(stage,result):
     """Return coverage restrictions; fail incomplete prepared physical cohorts."""
     if not isinstance(result,dict):raise ValueError("Expected typed stage result")
