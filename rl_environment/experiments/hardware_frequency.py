@@ -90,11 +90,8 @@ def load(root):
             or check.get("status")!="SOURCE_PREFLIGHT_PASSED_NOT_NATIVE_QUALIFIED"
             or check.get("native_vitis_calls")!=0 or {x["task_id"] for x in check["tasks"]}!={t.id for t in tasks}):
             raise ValueError("Frequency protocol differs from original matched clock study")
-        for t in check["tasks"]:
-            walk=t["source_only_novel_walk"]
-            n=plan["jobs"][0]["plan"]["original_vitis_calls_per_episode"]
-            if walk["steps"]!=n or len({x["state_sha256"] for x in walk["states"]})!=n or walk["native_vitis_calls"]!=0:
-                raise ValueError("Missing original frequency source-walk witness")
+        from ..evaluation.hardware_preflight_receipt import validate_preflight
+        validate_preflight(check,plan)
         plans[kind]=plan
     _compatible_smoke_plan(plans["full"],_rebuild(plans["full"]))
     if (saved["frequency_smoke_calls"]!=plans["smoke"]["total_native_call_budget"]

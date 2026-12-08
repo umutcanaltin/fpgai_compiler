@@ -6,18 +6,34 @@ from rl_environment.experiments import hardware_paper_setup as setup
 from rl_environment.experiments import hardware_experiment as experiment
 
 
+def fixture_preflight(tasks, **kw):
+    from rl_environment.evaluation.hardware_preflight_receipt import VARIANTS
+    n=kw["calls_per_episode"]
+    enabled=kw["clock_regime"]=="search" and kw["reward_mode"]=="dense_latency"
+    seed=min(p["seed"] for p in kw["policy_plans"] if p["method"]=="ppo")
+    def digest(i):return f"{i:064x}"
+    term={"termination":"policy_stop","accepted_architecture_edits":0,"accepted_stop_actions":1,
+          "recorded_source_draws":1,"max_architecture_edits":4,"native_calls_before_termination":0}
+    warm={"representative_seed":seed,"max_source_edits":4,"native_vitis_calls":0,"policy_updates":0,
+          "source_pool_preflight_size":2,"source_pool_state_sha256":[digest(1),digest(2)],
+          "macro_representation_variants":[{"variant":v,"initial_policy_sha256":digest(5),
+            "greedy_state_sha256":digest(0),"sampled_state_sha256":digest(1),
+            "greedy_termination":term,"sampled_termination":term,"native_vitis_calls":0,"policy_updates":0} for v in VARIANTS]} if enabled else None
+    return {"status":"SOURCE_PREFLIGHT_PASSED_NOT_NATIVE_QUALIFIED","native_vitis_calls":0,
+            "fixture_only":True,"tasks":[{"task_id":t.id,"initial_state_sha256":digest(0),"preview_state_sha256":digest(1),
+            "onnx_sha256":t.onnx_sha256,"samples_sha256":t.samples_sha256,"native_vitis_calls":0,"initial_host_float_check":{"accepted":True},
+            "source_packages":[{"state_sha256":digest(i),"cpp_sha256":digest(4),"testbench_sha256":digest(5),
+                "tcl_sha256":digest(6),"evidence":"E1-source-ready-for-vitis","native_vitis_calls":0} for i in range(3)],
+            "source_only_warm_start":warm,
+            "source_only_novel_walk":{"steps":n,"initial_state_sha256":digest(0),
+                "native_vitis_calls":0,"policy_updates":0,"states":[{"state_sha256":digest(i+1)} for i in range(n)]}} for t in tasks]}
+
+
 def test_setup_prepares_matched_regimes_without_native(tmp_path, monkeypatch):
     monkeypatch.setattr(setup,"_source_revision",lambda:"a"*40)
     monkeypatch.setattr(experiment,"_source_revision",lambda:"a"*40)
     monkeypatch.setattr(setup,"_runtime_identity",lambda:{"fixture":True})
     monkeypatch.setattr(setup.shutil,"which",lambda _: "/fixture/g++")
-    def fixture_preflight(tasks, **kw):
-        n=kw["calls_per_episode"]
-        return {"status":"SOURCE_PREFLIGHT_PASSED_NOT_NATIVE_QUALIFIED","native_vitis_calls":0,
-                "fixture_only":True,"tasks":[{"task_id":t.id,"initial_state_sha256":"initial",
-                "source_only_novel_walk":{"steps":n,"initial_state_sha256":"initial",
-                    "native_vitis_calls":0,"policy_updates":0,
-                    "states":[{"state_sha256":str(i)} for i in range(n)]}} for t in tasks]}
     monkeypatch.setattr(setup,"source_preflight",fixture_preflight)
     monkeypatch.setattr(experiment,"run_campaign",lambda **kw:pytest.fail("native forbidden"))
     result=setup.setup(tmp_path/"study",seeds=[111,222,333])
@@ -57,15 +73,8 @@ def test_frequency_setup_reuses_exact_original_cohort_and_budget(tmp_path,monkey
     monkeypatch.setattr(experiment,"_source_revision",lambda:"a"*40)
     monkeypatch.setattr(setup,"_runtime_identity",lambda:{"fixture":True})
     monkeypatch.setattr(setup.shutil,"which",lambda _: "/fixture/g++")
-    def preflight(tasks,**kw):
-        n=kw["calls_per_episode"]
-        return {"status":"SOURCE_PREFLIGHT_PASSED_NOT_NATIVE_QUALIFIED","native_vitis_calls":0,
-                "tasks":[{"task_id":t.id,"initial_state_sha256":"initial",
-                "source_only_novel_walk":{"steps":n,"initial_state_sha256":"initial",
-                    "native_vitis_calls":0,"policy_updates":0,
-                    "states":[{"state_sha256":str(i)} for i in range(n)]}} for t in tasks]}
-    monkeypatch.setattr(setup,"source_preflight",preflight)
-    monkeypatch.setattr(frequency,"source_preflight",preflight)
+    monkeypatch.setattr(setup,"source_preflight",fixture_preflight)
+    monkeypatch.setattr(frequency,"source_preflight",fixture_preflight)
     monkeypatch.setattr(experiment,"run_campaign",lambda **kw:pytest.fail("native forbidden"))
     result=setup.setup(tmp_path/"study",seeds=[111,222,333],frequency=True)
     saved,source,plans=frequency.load(tmp_path/"study"/"search"/"frequency")

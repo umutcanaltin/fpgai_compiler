@@ -18,6 +18,7 @@ from .hardware_experiment import (build_plan, _compatible_smoke_plan, _rebuild, 
                                   verify_smoke_acceptance, _case_bytes)
 from .hardware_campaign import _regular_file, _read_jsonl
 from ..evaluation.hardware_capacity import smoke_projection
+from ..evaluation.hardware_preflight_receipt import validate_preflight
 from ..evaluation.hardware_clock_comparison import clock_comparison_contract
 from ..evaluation.hardware_setup_coverage import validate_comprehensive, coverage
 from .hardware_regimes import onnx_structure_sha256
@@ -103,6 +104,7 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
         _write_json_new(full_file, full)
         _write_json_new(study/"full_source_preflight.json", full_check)
         for plan, check in ((smoke, smoke_check),(full, full_check)):
+            validate_preflight(check,plan)
             if check["native_vitis_calls"] != 0 or Path(plan["root"]).exists():
                 raise RuntimeError("Unexpected native allocation during preparation")
         supplemental = {}
@@ -196,20 +198,7 @@ def readiness(root):
             plans[kind]=json.loads(_regular_file(path).read_text())
             tasks=_rebuild(plans[kind])
             preflight=json.loads(_regular_file(receipt_path).read_text())
-            if (preflight.get("status")!="SOURCE_PREFLIGHT_PASSED_NOT_NATIVE_QUALIFIED"
-                    or preflight.get("native_vitis_calls")!=0
-                    or {x["task_id"] for x in preflight["tasks"]}!={t.id for t in tasks}):
-                raise ValueError("Incomplete original setup source-preflight receipt")
-            expected_steps=plans[kind]["jobs"][0]["plan"]["original_vitis_calls_per_episode"]
-            for task_receipt in preflight["tasks"]:
-                walk=task_receipt["source_only_novel_walk"]
-                states=walk["states"]
-                if (walk["steps"]!=expected_steps or len(states)!=expected_steps
-                    or walk["native_vitis_calls"]!=0 or walk["policy_updates"]!=0
-                    or len({r["state_sha256"] for r in states})!=expected_steps
-                    or walk["initial_state_sha256"] in {r["state_sha256"] for r in states}
-                    or walk["initial_state_sha256"]!=task_receipt["initial_state_sha256"]):
-                    raise ValueError("Missing complete source-only episode-sized architecture witness")
+            validate_preflight(preflight,plans[kind])
         _compatible_smoke_plan(plans["full"],_rebuild(plans["full"]))
         supplements=reg["supplemental_studies"]
         supplemental_status={}
