@@ -126,19 +126,8 @@ def _checkpoint_provenance(saved,tasks,job,source_job,initial):
 
 
 def _prefix(dest,total):
-    if not dest.is_dir() or dest.is_symlink():raise ValueError("Unsafe or missing macro training root")
-    names={x.name for x in dest.iterdir()}
-    episode_names={x for x in names if x.startswith("episode_")}
-    count=len(episode_names)
-    if count>total or episode_names!={f"episode_{i:06d}" for i in range(count)}:
-        raise ValueError("Macro episodes are not a contiguous prefix")
-    permitted={"job.json",*episode_names}
-    if count==total and "checkpoint" in names:permitted.add("checkpoint")
-    if names!=permitted:raise ValueError("Unexpected macro training inventory")
-    for name in episode_names:
-        if not (dest/name/"trial.json").is_file() or (dest/name).is_symlink():
-            raise ValueError("Partial original macro episode; cannot retry")
-    return count
+    from .hardware_warm_recovery import macro_inventory
+    return macro_inventory(dest,total)["completed_native_call_inventory"]
 
 
 def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=False,segment=None,collector=None,diagnostics=None):
@@ -194,7 +183,9 @@ def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=
             return {"status":"PAUSED_AT_COMPLETED_EPISODE_BOUNDARY","job":job["id"],"completed":stop,"remaining":total-stop}
         checkpoint=dest/"checkpoint";provenance=_checkpoint_provenance(saved,tasks,job,source_job,initial)
         final=_policy_digest(agent)
-        if authorize is not None:agent.save_private(checkpoint,provenance)
+        if authorize is not None:
+            from .hardware_warm_recovery import atomic_checkpoint
+            atomic_checkpoint(agent,checkpoint,provenance)
         frozen=_agent(source_job,job["seed"],variant)
         manifest=frozen.load_private(checkpoint,load_optimizer=False)
         if (any(manifest.get(k)!=v for k,v in provenance.items()) or _policy_digest(frozen)!=final

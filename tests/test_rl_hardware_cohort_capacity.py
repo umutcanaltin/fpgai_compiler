@@ -27,3 +27,11 @@ def test_unknown_partial_is_not_fresh_or_authorized():
     assert result["unknown_partial_jobs_counted_at_registered_maximum"]==["blocked"]
     assert result["partial_jobs_require_explicit_recovery"]==["prefix"]
     with pytest.raises(ValueError):prospective_remaining([rows[0],rows[0]])
+
+
+def test_zero_call_checkpoint_recovery_is_not_phase_ready():
+    rows=[dict(id="recover",native_calls=10,remaining_native_calls=0,status="FINAL_CHECKPOINT_RECOVERY_REQUIRED")]
+    result=prospective_remaining(rows)
+    assert result["remaining_calls_upper_bound_if_original_inventory_audits"]==0
+    assert result["partial_jobs_require_explicit_recovery"]==["recover"]
+    assert not result["phase_authorization_available_from_inventory"]

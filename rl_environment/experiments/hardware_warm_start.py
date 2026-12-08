@@ -455,8 +455,8 @@ def _status_row(root,job,*,training):
         return {**job,"status":"FRESH","remaining_native_calls":job["native_calls"]}
     try:
         if training:
-            from .hardware_macro_training import _prefix
-            n=_prefix(dest,job["native_calls"]);done=n
+            from .hardware_warm_recovery import macro_inventory
+            return {**job,**macro_inventory(dest,job["native_calls"])}
         else:
             n=completed_task_prefix(dest,job["task_ids"],job["calls_per_task"])
             done=n*job["calls_per_task"]

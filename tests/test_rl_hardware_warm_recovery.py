@@ -1,6 +1,6 @@
 """Inventory and authorization CPU fixtures; no synthesis evidence."""
 import pytest
-from rl_environment.experiments.hardware_warm_recovery import completed_task_prefix,authorized_task_segment,exclusive_job
+from rl_environment.experiments.hardware_warm_recovery import completed_task_prefix,authorized_task_segment,exclusive_job,macro_inventory,atomic_checkpoint
 
 
 def create_task(root,ident,calls):
@@ -38,3 +38,34 @@ def test_exclusive_foreground_lock(tmp_path):
         with pytest.raises(RuntimeError,match="Another native runner"):
             with exclusive_job(root,"s1_cold_search"):pass
     with exclusive_job(root,"s1_cold_search"):pass
+
+
+def test_macro_complete_episodes_without_checkpoint_are_recoverable(tmp_path):
+    root=tmp_path/"job";root.mkdir();(root/"job.json").write_text("{}")
+    assert macro_inventory(root,1)["status"]=="PREFIX_REQUIRES_AUDIT"
+    episode=root/"episode_000000";episode.mkdir()
+    (episode/"initialization.json").write_text("{}")
+    (episode/"case").mkdir();(episode/"trial.json").write_text("{}")
+    row=macro_inventory(root,1)
+    assert row["status"]=="FINAL_CHECKPOINT_RECOVERY_REQUIRED" and row["remaining_native_calls"]==0
+    class Agent:
+        def save_private(self,path,metadata):
+            path.mkdir()
+            (path/"manifest.json").write_text("{}")
+            (path/"shared_hardware_gnn.npz").write_bytes(b"fixture")
+    atomic_checkpoint(Agent(),root/"checkpoint",{})
+    assert macro_inventory(root,1)["status"]=="COMPLETE_INVENTORY_REQUIRES_AUDIT"
+    with pytest.raises(FileExistsError):atomic_checkpoint(Agent(),root/"checkpoint",{})
+    (root/"checkpoint"/"shared_hardware_gnn.npz").unlink()
+    with pytest.raises(ValueError,match="Partial"):macro_inventory(root,1)
+
+
+def test_failed_checkpoint_export_never_publishes_partial_directory(tmp_path):
+    root=tmp_path/"job";root.mkdir()
+    class BadAgent:
+        def save_private(self,path,metadata):
+            path.mkdir();(path/"manifest.json").write_text("{}")
+            raise RuntimeError("interrupted fixture")
+    with pytest.raises(RuntimeError):atomic_checkpoint(BadAgent(),root/"checkpoint",{})
+    assert not (root/"checkpoint").exists()
+    assert list(root.iterdir())==[]

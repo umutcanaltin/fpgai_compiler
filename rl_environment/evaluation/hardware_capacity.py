@@ -74,6 +74,7 @@ def prospective_remaining(rows):
             if status=="FRESH" and remaining==registered:fresh+=registered
             elif status=="COMPLETE_INVENTORY_REQUIRES_AUDIT" and remaining==0:pass
             elif status=="PREFIX_REQUIRES_AUDIT" and 0<remaining<=registered:partial.append(row["id"])
+            elif status=="FINAL_CHECKPOINT_RECOVERY_REQUIRED" and remaining==0:partial.append(row["id"])
             else:raise ValueError("Inconsistent remaining budget inventory")
             upper+=remaining
     return {"remaining_calls_upper_bound_if_original_inventory_audits":upper,
