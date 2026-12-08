@@ -1,0 +1,256 @@
+"""Run the preregistered paper in two explicit foreground blocks.
+
+A journal is orchestration provenance, NOT independent scientific evidence.
+Original runners retain their source/native audits and immutable evidence.
+Never retry an interrupted stage or overwrite its original outputs.
+"""
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from .hardware_execution_manifest import manifest
+from .hardware_campaign import _regular_file,_write_json_new
+from .hardware_warm_recovery import exclusive_job
+from ..evaluation.hardware_execution_manifest import stage_argv
+from ..evaluation.hardware_paper_campaign import (SCHEMA,campaign_schedule,admit_block,check_stage_result,paper_questions)
+
+
+def _json(path):
+    return json.loads(_regular_file(Path(path)).read_text())
+
+
+def _sha(path):
+    return sha256(_regular_file(Path(path)).read_bytes()).hexdigest()
+
+
+def _digest(obj):
+    return sha256(json.dumps(obj,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+
+
+def _plan(root):
+    root=Path(root).expanduser().absolute()
+    doc=manifest(root)
+    setup=_json(root/"setup.json")
+    schedule=campaign_schedule(doc)
+    return root,{**schedule,"setup_sha256":_sha(root/"setup.json"),
+        "source_revision_sha":doc["source_revision_sha"],
+        "research_questions":paper_questions(schedule,setup["protocol_coverage"]),
+        "source_coverage_blockers":setup["protocol_coverage"]["source_coverage_blockers"]}
+
+
+def _safe_relative(root,path):
+    root=Path(root).resolve();path=Path(path).absolute()
+    if not path.is_relative_to(root):raise ValueError("Artifact outside paper root")
+    current=root
+    for part in path.relative_to(root).parts:
+        current=current/part
+        if current.is_symlink():raise ValueError("Symlink in original paper artifact")
+    return str(path.relative_to(root))
+
+
+def _arg(stage,name):
+    argv=stage.get("argv") or []
+    return argv[argv.index(name)+1] if name in argv else None
+
+
+def _artifacts(root,stage):
+    """Fingerprint derived report files and prepare receipts, not raw RTL trees."""
+    output=_arg(stage,"--report") or _arg(stage,"--output")
+    if output:
+        dest=Path(output)
+        _safe_relative(root,dest)
+        if not dest.is_dir():raise ValueError("Missing original derived report directory")
+        files=[]
+        for p in sorted(dest.rglob("*")):
+            _safe_relative(root,p)
+            if p.is_file():files.append(p)
+            elif not p.is_dir():raise ValueError("Unexpected report artifact")
+        if not files:raise ValueError("Empty original report directory")
+    elif stage["id"].endswith(".prepare"):
+        files=[Path(_arg(stage,"--root"))/"followup.json"]
+    else:files=[]
+    return {_safe_relative(root,p):_sha(p) for p in files}
+
+
+def _last_json(text):
+    """Runner progress may contain JSON lines before its final JSON object."""
+    decoder=json.JSONDecoder()
+    for line in reversed([i for i in range(len(text)) if text[i]=="{" and (i==0 or text[i-1]=="\n")]):
+        try:obj,end=decoder.raw_decode(text,line)
+        except ValueError:continue
+        if isinstance(obj,dict) and not text[end:].strip():return obj
+    raise ValueError("Original runner did not emit a final JSON object")
+
+
+def _journal(root,schedule):
+    journal=root/"paper_campaign_journal"
+    if journal.is_symlink():raise ValueError("Unsafe paper journal")
+    if not journal.exists():return journal,{},[]
+    if not journal.is_dir():raise ValueError("Unsafe paper journal")
+    if _json(journal/"plan.json")!=schedule:raise ValueError("Original paper campaign registration changed")
+    by_id={s["id"]:s for s in schedule["stages"]};complete={};blocked=[]
+    for item in sorted(journal.iterdir()):
+        if item.name=="plan.json":continue
+        if item.name not in by_id or item.is_symlink() or not item.is_dir():
+            raise ValueError("Unexpected original stage journal")
+        if not (item/"completed.json").is_file():
+            blocked.append(item.name);continue
+        receipt=_json(item/"completed.json")
+        stage=by_id[item.name]
+        if receipt["stage"]!=stage["id"] or receipt["stage_sha256"]!=_digest(stage):
+            raise ValueError("Original stage receipt differs from registration")
+        if receipt["journal_files_sha256"]!={n:_sha(item/n) for n in ("attempt.json","stdout.log","stderr.log","result.json")}:
+            raise ValueError("Original stage journal changed")
+        if receipt["artifacts_sha256"]!=_artifacts(root,stage):
+            raise ValueError("Original derived paper artifacts changed")
+        result=_json(item/"result.json")
+        if receipt["limitations"]!=check_stage_result(stage,result):
+            raise ValueError("Original stage coverage classification changed")
+        complete[stage["id"]]=receipt
+    for ident in complete:
+        if not set(by_id[ident]["requires"])<=set(complete):
+            raise ValueError("Completed stage lacks original prerequisite receipt")
+    return journal,complete,blocked
+
+
+def _resolve(stage):
+    """All source-ready prepared cases; no result-dependent replacement."""
+    budget=stage["max_hls_calls"]+stage["max_vivado_calls"]
+    mode=stage["mode"]
+    if mode=="unavailable":
+        return None,0,{"status":"UNAVAILABLE_REGISTERED_SLOT","reason":stage["reason"]}
+    if mode=="case":
+        if "registered_case_ids" in stage:ids=stage["registered_case_ids"]
+        else:
+            doc=_json(Path(_arg(stage,"--root"))/"followup.json")
+            ids=[r["id"] for r in doc["physical_cases"] if r["prepared"]]
+        if not ids:return None,0,{"status":"NO_PREPARED_CASES_NO_NATIVE_CALL","registered_maximum":budget}
+        return stage_argv(stage,authorize=len(ids),case=ids),len(ids),None
+    if mode=="phase":return stage_argv(stage,authorize=budget),budget,None
+    return stage_argv(stage),0,None
+
+
+def _execute(root,journal,stage):
+    command,authorized,skipped=_resolve(stage)
+    dest=journal/stage["id"];dest.mkdir(exist_ok=False)
+    attempt={"stage":stage["id"],"stage_sha256":_digest(stage),"argv":command,
+             "registered_max_hls_calls":stage["max_hls_calls"],"registered_max_vivado_calls":stage["max_vivado_calls"],
+             "authorized_hls_calls":authorized if stage["max_hls_calls"] else 0,
+             "authorized_vivado_calls":authorized if stage["max_vivado_calls"] else 0}
+    _write_json_new(dest/"attempt.json",attempt)
+    print(f"Paper stage {stage['id']} (authorized {authorized} native calls); logs: {dest}",file=sys.stderr,flush=True)
+    with (dest/"stdout.log").open("x",encoding="utf-8") as out,(dest/"stderr.log").open("x",encoding="utf-8") as err:
+        if command is not None:
+            result=subprocess.run([sys.executable,*command],stdout=out,stderr=err,check=False)
+            if result.returncode!=0:raise RuntimeError(f"Original stage failed ({result.returncode}): {stage['id']}; preserve logs and evidence")
+    result=skipped if skipped is not None else _last_json((dest/"stdout.log").read_text())
+    limitations=check_stage_result(stage,result)
+    _write_json_new(dest/"result.json",result)
+    receipt={**attempt,"limitations":limitations,"journal_files_sha256":{n:_sha(dest/n) for n in ("attempt.json","stdout.log","stderr.log","result.json")},
+             "artifacts_sha256":_artifacts(root,stage),"status":"ORIGINAL_RUNNER_COMPLETED",
+             "receipt_is_not_independent_scientific_audit":True}
+    _write_json_new(dest/"completed.json",receipt)
+    return receipt
+
+
+def status(root):
+    root,schedule=_plan(root)
+    _,complete,blocked=_journal(root,schedule)
+    return {**schedule,"completed_stage_ids":sorted(complete),"blocked_attempted_stages":blocked,
+        "remaining_block_maxima":{b:{t:sum(s["max_"+t+"_calls"] for s in schedule["stages"] if s["block"]==b and s["id"] not in complete)
+            for t in ("hls","vivado")} for b in ("smoke","full")},
+        "journal_is_not_independent_scientific_audit":True}
+
+
+def run_block(root,block,*,hls_max,vivado_max):
+    root,schedule=_plan(root)
+    # A single foreground block owner; direct underlying commands retain
+    # their existing individual admission and immutable-case checks.
+    with exclusive_job(root/"paper_campaign_journal","paper_block"):
+        journal,complete,blocked=_journal(root,schedule)
+        if blocked:raise ValueError("Interrupted original stage requires explicit investigation; no automatic retry: "+", ".join(blocked))
+        pending=admit_block(schedule,block,complete,hls_max=hls_max,vivado_max=vivado_max)
+        if not journal.exists():
+            journal.mkdir(exist_ok=False);_write_json_new(journal/"plan.json",schedule)
+        for stage in pending:
+            if not set(stage["requires"])<=set(complete):raise ValueError("Missing original stage prerequisite")
+            complete[stage["id"]]=_execute(root,journal,stage)
+        return {"schema":SCHEMA,"status":"BLOCK_RUNNERS_COMPLETED","block":block,
+                "completed_stages":len(pending),"authorized_hls_upper_bound":hls_max,"authorized_vivado_upper_bound":vivado_max,
+                "hls_calls_authorized_this_block":sum(complete[s["id"]]["authorized_hls_calls"] for s in pending),
+                "vivado_calls_authorized_this_block":sum(complete[s["id"]]["authorized_vivado_calls"] for s in pending),
+                "journal_is_not_independent_scientific_audit":True,"no_automatic_retry":True}
+
+
+def collect(root,output):
+    """Create-only index + copies of original audited reports; no vendor calls.
+
+    Does not rerun raw native audits. Every derived artifact is hash-bound to
+    its successful original report stage, which performed the underlying audit.
+    """
+    root,schedule=_plan(root)
+    journal,complete,blocked=_journal(root,schedule)
+    if blocked or set(complete)!={s["id"] for s in schedule["stages"]}:
+        raise ValueError("All registered stages must finish before paper collection")
+    output=Path(output).expanduser().absolute()
+    if output.exists() or output.is_symlink() or output.resolve().is_relative_to(root.resolve()) and output.parent!=root:
+        raise ValueError("Paper bundle needs fresh external or direct-child output root")
+    questions=[]
+    for q in schedule["research_questions"]:
+        limits=[{"stage":s,"limitation":v} for s in q["result_stages"] for v in complete[s]["limitations"]]
+        questions.append({**q,"limitations":limits,"status":
+            "NOT_FULLY_REGISTERED" if not q["registration_complete"] else
+            "RESULTS_AVAILABLE_WITH_LIMITATIONS" if limits else "AUDITED_STAGE_RESULTS_AVAILABLE_NOT_SUPERIORITY"})
+    output.parent.mkdir(parents=True,exist_ok=True)
+    with TemporaryDirectory(dir=output.parent,prefix=".paper-results-") as tmp:
+        stage=Path(tmp)/"bundle";stage.mkdir()
+        artifacts={}
+        for ident,receipt in sorted(complete.items()):
+            # Copy final typed results and derived report files. Never copy
+            # raw model weights, synthesis projects, or other private inputs.
+            target=stage/"stages"/ident;target.mkdir(parents=True)
+            shutil.copyfile(journal/ident/"result.json",target/"result.json")
+            for rel,digest in receipt["artifacts_sha256"].items():
+                dest=stage/"reports"/rel;dest.parent.mkdir(parents=True,exist_ok=True)
+                if dest.exists():
+                    if _sha(dest)!=digest:raise ValueError("Conflicting report artifact")
+                else:shutil.copyfile(root/rel,dest)
+                if _sha(dest)!=digest:raise ValueError("Copied paper artifact changed")
+            artifacts[ident]={"stage_result":"stages/"+ident+"/result.json","original_report_artifacts":receipt["artifacts_sha256"],
+                              "limitations":receipt["limitations"]}
+        summary={"schema":SCHEMA,"source_revision_sha":schedule["source_revision_sha"],"setup_sha256":schedule["setup_sha256"],
+                 "status":"REGISTERED_RUNNERS_COMPLETED_RESULTS_INDEXED","research_questions":questions,"artifacts":artifacts,
+                 "source_coverage_blockers":schedule["source_coverage_blockers"],
+                 "registered_maxima":schedule["block_maxima"],
+                 "authorized_hls_calls":sum(r["authorized_hls_calls"] for r in complete.values()),
+                 "authorized_vivado_calls":sum(r["authorized_vivado_calls"] for r in complete.values()),
+                 "native_calls_by_collection":0,"original_audited_reports_reused":True,
+                 "raw_native_evidence_reaudited_by_collection":False,"statistical_superiority_claimed":False,
+                 "files_sha256":{str(p.relative_to(stage)):_sha(p) for p in sorted(stage.rglob("*")) if p.is_file()}}
+        _write_json_new(stage/"paper_results_manifest.json",summary)
+        if output.exists() or output.is_symlink():raise FileExistsError("Paper results output appeared")
+        stage.rename(output)
+    return summary
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument("--root",required=True)
+    modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--plan",action="store_true");modes.add_argument("--status",action="store_true")
+    modes.add_argument("--run-block",choices=("smoke","full"));modes.add_argument("--collect")
+    p.add_argument("--authorize-hls-max",type=int);p.add_argument("--authorize-vivado-max",type=int)
+    a=p.parse_args(argv)
+    try:
+        if a.run_block:
+            result=run_block(a.root,a.run_block,hls_max=a.authorize_hls_max,vivado_max=a.authorize_vivado_max)
+        else:
+            if a.authorize_hls_max is not None or a.authorize_vivado_max is not None:raise ValueError("Plan/status/collection authorize zero native calls")
+            result=_plan(a.root)[1] if a.plan else status(a.root) if a.status else collect(a.root,a.collect)
+        print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
+        print(f"Paper campaign stopped: {exc}",file=sys.stderr);return 2
+
+if __name__=="__main__":raise SystemExit(main())
