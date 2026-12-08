@@ -12,11 +12,22 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from .hardware_execution_manifest import manifest
-from .hardware_campaign import _regular_file,_write_json_new
+
 from .hardware_warm_recovery import exclusive_job
 from ..evaluation.hardware_execution_manifest import stage_argv
 from ..evaluation.hardware_paper_campaign import (SCHEMA,campaign_schedule,admit_block,check_stage_result,paper_questions)
+
+
+def _regular_file(path):
+    path=Path(path)
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>128*1024*1024:
+        raise ValueError("Missing or unsafe paper artifact: "+str(path))
+    return path
+
+
+def _write_json_new(path,obj):
+    with Path(path).open("x",encoding="utf-8") as out:
+        json.dump(obj,out,sort_keys=True,indent=2,allow_nan=False);out.write("\n")
 
 
 def _json(path):
@@ -33,6 +44,7 @@ def _digest(obj):
 
 def _plan(root):
     root=Path(root).expanduser().absolute()
+    from .hardware_execution_manifest import manifest
     doc=manifest(root)
     setup=_json(root/"setup.json")
     schedule=campaign_schedule(doc)
@@ -103,11 +115,18 @@ def _journal(root,schedule):
         stage=by_id[item.name]
         if receipt["stage"]!=stage["id"] or receipt["stage_sha256"]!=_digest(stage):
             raise ValueError("Original stage receipt differs from registration")
-        if receipt["journal_files_sha256"]!={n:_sha(item/n) for n in ("attempt.json","stdout.log","stderr.log","result.json")}:
+        result_path=receipt.get("result_path","result.json")
+        expected={"attempt.json","stdout.log","stderr.log"}
+        if result_path=="result.json":expected.add(result_path)
+        elif result_path=="recovery/result.json":
+            expected.update(("recovery/attempt.json","recovery/stdout.log","recovery/stderr.log",result_path))
+            if (item/"result.json").exists():expected.add("result.json")
+        else:raise ValueError("Unknown stage result path")
+        if receipt["journal_files_sha256"]!={n:_sha(item/n) for n in expected}:
             raise ValueError("Original stage journal changed")
         if receipt["artifacts_sha256"]!=_artifacts(root,stage):
             raise ValueError("Original derived paper artifacts changed")
-        result=_json(item/"result.json")
+        result=_json(item/result_path)
         if receipt["limitations"]!=check_stage_result(stage,result):
             raise ValueError("Original stage coverage classification changed")
         complete[stage["id"]]=receipt
@@ -134,6 +153,14 @@ def _resolve(stage):
     return stage_argv(stage),0,None
 
 
+def _invoke(dest,command,skipped,ident):
+    with (dest/"stdout.log").open("x",encoding="utf-8") as out,(dest/"stderr.log").open("x",encoding="utf-8") as err:
+        if command is not None:
+            result=subprocess.run([sys.executable,*command],stdout=out,stderr=err,check=False)
+            if result.returncode!=0:raise RuntimeError(f"Original stage failed ({result.returncode}): {ident}; preserve logs and evidence")
+    return skipped if skipped is not None else _last_json(_regular_file(dest/"stdout.log").read_text())
+
+
 def _execute(root,journal,stage):
     command,authorized,skipped=_resolve(stage)
     dest=journal/stage["id"];dest.mkdir(exist_ok=False)
@@ -143,11 +170,7 @@ def _execute(root,journal,stage):
              "authorized_vivado_calls":authorized if stage["max_vivado_calls"] else 0}
     _write_json_new(dest/"attempt.json",attempt)
     print(f"Paper stage {stage['id']} (authorized {authorized} native calls); logs: {dest}",file=sys.stderr,flush=True)
-    with (dest/"stdout.log").open("x",encoding="utf-8") as out,(dest/"stderr.log").open("x",encoding="utf-8") as err:
-        if command is not None:
-            result=subprocess.run([sys.executable,*command],stdout=out,stderr=err,check=False)
-            if result.returncode!=0:raise RuntimeError(f"Original stage failed ({result.returncode}): {stage['id']}; preserve logs and evidence")
-    result=skipped if skipped is not None else _last_json((dest/"stdout.log").read_text())
+    result=_invoke(dest,command,skipped,stage["id"])
     limitations=check_stage_result(stage,result)
     _write_json_new(dest/"result.json",result)
     receipt={**attempt,"limitations":limitations,"journal_files_sha256":{n:_sha(dest/n) for n in ("attempt.json","stdout.log","stderr.log","result.json")},
@@ -186,6 +209,45 @@ def run_block(root,block,*,hls_max,vivado_max):
                 "journal_is_not_independent_scientific_audit":True,"no_automatic_retry":True}
 
 
+def reconcile_stage(root,ident):
+    """Explicit zero-call recovery of a previously attempted phase/audit.
+
+    The original failed attempt is retained. The downstream zero-call phase
+    runner independently replays completed jobs and rejects remaining native
+    work; capacity/audit commands are read-only. No native case retry.
+    """
+    root,schedule=_plan(root)
+    with exclusive_job(root/"paper_campaign_journal","paper_block"):
+        journal,complete,blocked=_journal(root,schedule)
+        if ident not in blocked:raise ValueError("Expected an interrupted registered stage")
+        stage=next(s for s in schedule["stages"] if s["id"]==ident)
+        if not set(stage["requires"])<=set(complete):raise ValueError("Missing original prerequisite stage")
+        argv=stage.get("argv") or []
+        if stage["mode"]=="phase" and ("--run-phase" in argv or "--run-smoke" in argv):
+            command=stage_argv(stage,authorize=0)
+        elif stage["mode"]=="read_only" and ("--audit" in argv or "--capacity" in argv):
+            command=stage_argv(stage)
+        else:raise ValueError("This stage does not support zero-call journal reconciliation")
+        dest=journal/ident;attempt=_json(dest/"attempt.json")
+        if attempt["stage_sha256"]!=_digest(stage) or (dest/"completed.json").exists():
+            raise ValueError("Original attempt provenance differs or partial completion receipt exists")
+        # A failed reconciliation retains its logs, too. Allow a new explicit
+        # invocation only if no prior recovery attempt was started.
+        recovery=dest/"recovery";recovery.mkdir(exist_ok=False)
+        _write_json_new(recovery/"attempt.json",{"stage":ident,"argv":command,"native_calls_authorized":0})
+        result=_invoke(recovery,command,None,ident)
+        limitations=check_stage_result(stage,result)
+        _write_json_new(recovery/"result.json",result)
+        names=["attempt.json","stdout.log","stderr.log","recovery/attempt.json","recovery/stdout.log","recovery/stderr.log","recovery/result.json"]
+        if (dest/"result.json").exists():names.append("result.json")
+        receipt={**attempt,"result_path":"recovery/result.json","limitations":limitations,
+            "journal_files_sha256":{n:_sha(dest/n) for n in names},"artifacts_sha256":_artifacts(root,stage),
+            "status":"ORIGINAL_RUNNER_COMPLETED","zero_call_reconciliation":True,
+            "receipt_is_not_independent_scientific_audit":True}
+        _write_json_new(dest/"completed.json",receipt)
+        return {"schema":SCHEMA,"status":"STAGE_RECONCILED_WITH_ZERO_NATIVE_CALLS","stage":ident}
+
+
 def collect(root,output):
     """Create-only index + copies of original audited reports; no vendor calls.
 
@@ -213,7 +275,7 @@ def collect(root,output):
             # Copy final typed results and derived report files. Never copy
             # raw model weights, synthesis projects, or other private inputs.
             target=stage/"stages"/ident;target.mkdir(parents=True)
-            shutil.copyfile(journal/ident/"result.json",target/"result.json")
+            shutil.copyfile(journal/ident/receipt.get("result_path","result.json"),target/"result.json")
             for rel,digest in receipt["artifacts_sha256"].items():
                 dest=stage/"reports"/rel;dest.parent.mkdir(parents=True,exist_ok=True)
                 if dest.exists():
@@ -240,7 +302,7 @@ def collect(root,output):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--root",required=True)
     modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--plan",action="store_true");modes.add_argument("--status",action="store_true")
-    modes.add_argument("--run-block",choices=("smoke","full"));modes.add_argument("--collect")
+    modes.add_argument("--run-block",choices=("smoke","full"));modes.add_argument("--collect");modes.add_argument("--reconcile-stage")
     p.add_argument("--authorize-hls-max",type=int);p.add_argument("--authorize-vivado-max",type=int)
     a=p.parse_args(argv)
     try:
@@ -248,7 +310,7 @@ def main(argv=None):
             result=run_block(a.root,a.run_block,hls_max=a.authorize_hls_max,vivado_max=a.authorize_vivado_max)
         else:
             if a.authorize_hls_max is not None or a.authorize_vivado_max is not None:raise ValueError("Plan/status/collection authorize zero native calls")
-            result=_plan(a.root)[1] if a.plan else status(a.root) if a.status else collect(a.root,a.collect)
+            result=_plan(a.root)[1] if a.plan else status(a.root) if a.status else reconcile_stage(a.root,a.reconcile_stage) if a.reconcile_stage else collect(a.root,a.collect)
         print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
     except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
         print(f"Paper campaign stopped: {exc}",file=sys.stderr);return 2

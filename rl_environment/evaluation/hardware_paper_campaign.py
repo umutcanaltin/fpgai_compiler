@@ -1,5 +1,4 @@
 """Paper-wide scheduling and coverage contracts; no native execution."""
-from collections import defaultdict
 
 SCHEMA="fpgai-research/rl-paper-campaign/v1"
 
@@ -51,6 +50,11 @@ def check_stage_result(stage,result):
     if stage["mode"]=="unavailable":
         if result.get("status")!="UNAVAILABLE_REGISTERED_SLOT":raise ValueError("Invalid unavailable receipt")
         return ["registered_source_slot_unavailable"]
+    argv=stage.get("argv") or []
+    if stage["mode"]=="phase":
+        if "--run-smoke" in argv and result.get("status")!="AUDITED_SMOKE_ACCEPTED":raise ValueError("Original smoke did not audit complete")
+        if "--run-phase" in argv and result.get("status")!="AUDITED_PHASE_COMPLETE":raise ValueError("Original phase did not audit complete")
+        if "transfer" in parts and "--run-job" in argv and result.get("audit",{}).get("status")!="AUDITED_COMPLETE":raise ValueError("Original transfer job did not audit complete")
     if parts[-1]=="capacity":
         p=result["projection"]
         if p["combined_floor_fits_current_free_storage"] is not True:raise ValueError("Smoke-derived storage capacity insufficient")

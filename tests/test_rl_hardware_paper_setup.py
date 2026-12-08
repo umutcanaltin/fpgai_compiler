@@ -57,6 +57,11 @@ def test_setup_prepares_matched_regimes_without_native(tmp_path, monkeypatch):
     assert plans[1]["registered_family_transfer"]["graphs_per_source_family"]==50
     assert plans[1]["registered_family_transfer"]["max_native_calls"]==4200
     assert not execution["native_launches_authorized"]
+    from rl_environment.evaluation.hardware_paper_campaign import campaign_schedule,paper_questions
+    campaign=campaign_schedule(execution)
+    assert sum(b["hls"] for b in campaign["block_maxima"].values())==execution["maximum_registered_hls_calls"]
+    assert sum(b["vivado"] for b in campaign["block_maxima"].values())==execution["maximum_registered_vivado_calls"]
+    assert len(paper_questions(campaign,result["protocol_coverage"]))==8
     with pytest.raises(FileExistsError):
         setup.setup(tmp_path/"study",seeds=[111,222,333])
 

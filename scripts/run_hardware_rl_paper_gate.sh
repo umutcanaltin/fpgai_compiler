@@ -27,4 +27,9 @@ trap 'rm -f -- "$manifest_tmp"' EXIT
 python -m rl_environment.experiments.hardware_execution_manifest --root "$root" > "$manifest_tmp"
 mv -- "$manifest_tmp" "$root/execution_manifest.json"
 trap - EXIT
+campaign_tmp="$(mktemp "$root/.paper_campaign.XXXXXX")"
+trap 'rm -f -- "$campaign_tmp"' EXIT
+python -m rl_environment.experiments.hardware_paper_campaign --root "$root" --plan > "$campaign_tmp"
+mv -- "$campaign_tmp" "$root/paper_campaign_plan.json"
+trap - EXIT
 echo "Source-only gate completed. Original native smoke and training remain unauthorized."

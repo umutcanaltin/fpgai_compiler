@@ -1,0 +1,56 @@
+"""End-to-end orchestration fixtures with simulated CLI output, no vendor tools."""
+import json
+from types import SimpleNamespace
+import pytest
+from rl_environment.experiments import hardware_paper_campaign as paper
+from rl_environment.evaluation.hardware_paper_campaign import campaign_schedule
+from rl_environment.evaluation.hardware_execution_manifest import CALLS
+
+
+def setup_fixture(monkeypatch,tmp_path):
+    def stage(id,requires,hls,flag):
+        return {"id":id,"requires":requires,"mode":"phase","max_hls_calls":hls,"max_vivado_calls":0,
+                "argv":["-m","fixture",flag,"--authorize-calls",CALLS]}
+    stages=[stage("search.smoke",[],2,"--run-smoke"),stage("search.train",["search.smoke"],3,"--run-phase")]
+    schedule=campaign_schedule({"stages":stages,"maximum_registered_hls_calls":5,"maximum_registered_vivado_calls":0})
+    schedule.update(setup_sha256="fixture",source_revision_sha="fixture",research_questions=[],source_coverage_blockers=[])
+    monkeypatch.setattr(paper,"_plan",lambda root:(tmp_path,schedule))
+    calls=[]
+    def invoke(argv,stdout,stderr,check):
+        calls.append(argv)
+        stdout.write('{"completed_episode":1}\n')
+        stdout.write(json.dumps({"status":"AUDITED_SMOKE_ACCEPTED" if "--run-smoke" in argv else "AUDITED_PHASE_COMPLETE"},indent=2)+"\n")
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(paper.subprocess,"run",invoke)
+    return schedule,calls
+
+
+def test_block_journal_and_complete_collection(tmp_path,monkeypatch):
+    schedule,calls=setup_fixture(monkeypatch,tmp_path)
+    with pytest.raises(ValueError):paper.run_block(tmp_path,"full",hls_max=3,vivado_max=0)
+    smoke=paper.run_block(tmp_path,"smoke",hls_max=2,vivado_max=0)
+    assert smoke["hls_calls_authorized_this_block"]==2
+    assert len(calls)==1 and paper.status(tmp_path)["remaining_block_maxima"]["smoke"]["hls"]==0
+    paper.run_block(tmp_path,"smoke",hls_max=0,vivado_max=0)
+    assert len(calls)==1
+    paper.run_block(tmp_path,"full",hls_max=3,vivado_max=0)
+    assert len(calls)==2
+    out=tmp_path/"bundle";summary=paper.collect(tmp_path,out)
+    assert summary["authorized_hls_calls"]==5 and not summary["raw_native_evidence_reaudited_by_collection"]
+    assert (out/"paper_results_manifest.json").is_file()
+    (tmp_path/"paper_campaign_journal"/"search.smoke"/"stdout.log").write_text("tamper")
+    with pytest.raises(ValueError,match="journal changed"):paper.status(tmp_path)
+
+
+def test_failed_stage_requires_explicit_zero_call_reconciliation(tmp_path,monkeypatch):
+    schedule,calls=setup_fixture(monkeypatch,tmp_path)
+    original=paper.subprocess.run
+    monkeypatch.setattr(paper.subprocess,"run",lambda *a,**kw:SimpleNamespace(returncode=2))
+    with pytest.raises(RuntimeError,match="stage failed"):paper.run_block(tmp_path,"smoke",hls_max=2,vivado_max=0)
+    assert paper.status(tmp_path)["blocked_attempted_stages"]==["search.smoke"]
+    with pytest.raises(ValueError,match="no automatic retry"):paper.run_block(tmp_path,"smoke",hls_max=2,vivado_max=0)
+    monkeypatch.setattr(paper.subprocess,"run",original)
+    result=paper.reconcile_stage(tmp_path,"search.smoke")
+    assert result["status"]=="STAGE_RECONCILED_WITH_ZERO_NATIVE_CALLS" and calls[0][-1]=="0"
+    assert paper.status(tmp_path)["completed_stage_ids"]==["search.smoke"]
+    assert (tmp_path/"paper_campaign_journal"/"search.smoke"/"stdout.log").read_text()==""
