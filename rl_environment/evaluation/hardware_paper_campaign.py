@@ -1,0 +1,113 @@
+"""Paper-wide scheduling and coverage contracts; no native execution."""
+from collections import defaultdict
+
+SCHEMA="fpgai-research/rl-paper-campaign/v1"
+
+
+def campaign_schedule(manifest):
+    """Stable topological partition: every smoke/capacity stage before full."""
+    stages=manifest["stages"]
+    by_id={s["id"]:s for s in stages}
+    if len(by_id)!=len(stages):raise ValueError("Duplicate campaign stage")
+    smoke=set()
+    for s in stages:
+        ident=s["id"];parts=ident.split(".")
+        if "smoke" in parts or parts[-1]=="capacity":smoke.add(ident)
+    # A smoke block must not depend on full work.
+    for ident in smoke:
+        if not set(by_id[ident]["requires"])<=smoke:raise ValueError("Smoke stage depends on full work: "+ident)
+    done=set();order=[]
+    for block,ids in (("smoke",smoke),("full",set(by_id)-smoke)):
+        for s in stages:
+            if s["id"] not in ids:continue
+            if not set(s["requires"])<=done:raise ValueError("Invalid campaign dependency order")
+            order.append({**s,"block":block});done.add(s["id"])
+    budgets={b:{tool:sum(s["max_"+tool+"_calls"] for s in order if s["block"]==b)
+                for tool in ("hls","vivado")} for b in ("smoke","full")}
+    if any(sum(v[t] for v in budgets.values())!=manifest["maximum_registered_"+t+"_calls"] for t in ("hls","vivado")):
+        raise ValueError("Paper block budgets differ from manifest")
+    return {"schema":SCHEMA,"stages":order,"block_maxima":budgets,
+            "smoke_barrier_before_full":True,"native_launches_authorized":False}
+
+
+def admit_block(schedule,block,completed,*,hls_max,vivado_max):
+    """Exact authorization of remaining registered upper bounds, not actual calls."""
+    stages=schedule["stages"];ids={s["id"] for s in stages}
+    if block not in ("smoke","full") or not set(completed)<=ids:raise ValueError("Unknown block or stage receipt")
+    if block=="full" and any(s["block"]=="smoke" and s["id"] not in completed for s in stages):
+        raise ValueError("Complete original smoke block first")
+    pending=[s for s in stages if s["block"]==block and s["id"] not in completed]
+    for tool,auth in (("hls",hls_max),("vivado",vivado_max)):
+        expected=sum(s["max_"+tool+"_calls"] for s in pending)
+        if type(auth) is not int or auth!=expected:
+            raise ValueError(f"Exact remaining registered {tool} upper-bound authorization required: {expected}")
+    return pending
+
+
+def check_stage_result(stage,result):
+    """Return coverage restrictions; fail incomplete prepared physical cohorts."""
+    if not isinstance(result,dict):raise ValueError("Expected typed stage result")
+    ident=stage["id"];parts=ident.split(".");limitations=[]
+    if stage["mode"]=="unavailable":
+        if result.get("status")!="UNAVAILABLE_REGISTERED_SLOT":raise ValueError("Invalid unavailable receipt")
+        return ["registered_source_slot_unavailable"]
+    if parts[-1]=="capacity":
+        p=result["projection"]
+        if p["combined_floor_fits_current_free_storage"] is not True:raise ValueError("Smoke-derived storage capacity insufficient")
+    if parts[-1]=="audit" and ("followup" in parts or "hybrid_physical" in parts):
+        physical=result["physical"]
+        accepted={"STRICT_CLEAN_DRC_OOC_E4","ROUTED_OBSERVATION_NOT_STRICT_E4"}
+        unavailable={"NO_QUALIFIED_HLS_CASE_NO_REPLACEMENT","ORIGINAL_RTL_UNAVAILABLE_NO_REPLACEMENT"}
+        if any(r["status"] not in accepted|unavailable for r in physical):
+            raise ValueError("Prepared physical cohort incomplete or unaudited")
+        if any(r["status"] not in accepted for r in physical):limitations.append("some_registered_physical_selections_unavailable")
+        if "smoke" in parts and not any(r["strict_clean_DRC_E4"] is True for r in physical):
+            raise ValueError("Physical smoke lacks a strict internally timing-qualified route")
+        if "smoke" not in parts and not any(r["strict_clean_DRC_E4"] is True for r in physical):
+            limitations.append("no_strict_qualified_physical_route")
+        if any(r["status"]!="AUDITED_REFERENCE" for r in result.get("reference",[])):
+            raise ValueError("Original reference cohort incomplete")
+    if parts[-1]=="publication" and result.get("complete_audited_experiment") is not True:
+        raise ValueError("Incomplete publication cohort")
+    if parts[-1]=="report":
+        if "warm" in parts and result.get("complete_matched_cohort") is not True:raise ValueError("Incomplete warm cohort")
+        if "family" in parts and result.get("status")!="AUDITED_COMPLETE":raise ValueError("Incomplete family cohort")
+        if "frequency" in parts and result.get("both_full_studies_audited") is not True:raise ValueError("Incomplete frequency cohort")
+        if "transfer" in parts and result.get("complete_audited_target_cohort") is not True:raise ValueError("Incomplete device transfer cohort")
+        if "external" in parts and result.get("matched_full_budget_comparison_available") is not True:
+            limitations.append("external_full_matched_comparison_unavailable")
+    if ident=="clock_comparison" and result.get("both_full_studies_audited") is not True:
+        raise ValueError("Incomplete fixed/search comparison")
+    return limitations
+
+
+def paper_questions(schedule,coverage):
+    """Prospective claims and precise evidence sources, not conclusions."""
+    ids={s["id"] for s in schedule["stages"]}
+    def row(ident,question,stages,scope,*,registered=True):
+        present=[s for s in stages if s in ids]
+        return {"id":ident,"question":question,"result_stages":present,
+                "registration_complete":bool(registered and len(present)==len(stages)),
+                "interpretation_limit":scope}
+    return [
+        row("RQ1","Does learned joint architecture/clock selection improve qualified latency over matched controls?",
+            ["search.publication"],"Primary base-graph paired results; both-feasible latency ratio and feasibility separately."),
+        row("RQ2","How many original synthesis evaluations does a learned initialization save?",
+            ["search.warm.report"],"Equal budgets and longer cold reference, not a global optimum; include training amortization."),
+        row("RQ3","Which representation and clock decisions contribute to performance?",
+            ["search.publication","search.warm.report","clock_comparison"],"Matched ablations; fixed/search cohorts share graphs, not independent samples."),
+        row("RQ4","Does learning transfer to unseen graph structures, broad operator families and another device?",
+            ["search.publication","search.family.report","search.transfer.report","fixed.transfer.report"],
+            "Family results descriptive; target device uses same backend, no cross-vendor claim."),
+        row("RQ5","Can a frequency-focused policy find faster qualified requested clocks?",
+            ["search.frequency.report","search.frequency.followup.audit"],"HLS clock and routed internal clock distinguished; no proof of global Fmax."),
+        row("RQ6","Do the selected low-latency architectures retain timing feasibility after routing?",
+            ["search.hybrid_physical.full.audit","search.followup.audit","fixed.followup.audit"],
+            "Out-of-context routed timing only; cycles times period is an estimate, not board latency."),
+        row("RQ7","How does the approach behave on original trained neural networks?",
+            ["search.warm.report","search.hybrid_physical.full.audit"],
+            "Separate trained application cohort; sample conformance, not classification accuracy or board energy.",
+            registered=coverage["trained_application_models_registered"]),
+        row("RQ8","How does the method compare with an external hls4ml design grid?",
+            ["fixed.external.report"],"Only complete matched native prefix comparisons; grid is not reproduction of an external search algorithm."),
+    ]
