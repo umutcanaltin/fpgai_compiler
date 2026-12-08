@@ -189,6 +189,21 @@ def status(root):
         "journal_is_not_independent_scientific_audit":True}
 
 
+def _capacity(root,schedule,complete):
+    from .hardware_paper_capacity import smoke_measurements
+    from ..evaluation.hardware_paper_capacity import project_paper
+    measurements=smoke_measurements(root,schedule,complete)
+    result=project_paper(schedule,complete,measurements,free_bytes=shutil.disk_usage(root).free)
+    return {**result,"source_smoke_stage_journal_revalidated":True,"raw_native_evidence_reaudited_by_projection":False}
+
+
+def capacity(root):
+    root,schedule=_plan(root)
+    _,complete,blocked=_journal(root,schedule)
+    if blocked:raise ValueError("Resolve interrupted original stages before capacity projection")
+    return _capacity(root,schedule,complete)
+
+
 def run_block(root,block,*,hls_max,vivado_max):
     root,schedule=_plan(root)
     # A single foreground block owner; direct underlying commands retain
@@ -197,6 +212,14 @@ def run_block(root,block,*,hls_max,vivado_max):
         journal,complete,blocked=_journal(root,schedule)
         if blocked:raise ValueError("Interrupted original stage requires explicit investigation; no automatic retry: "+", ".join(blocked))
         pending=admit_block(schedule,block,complete,hls_max=hls_max,vivado_max=vivado_max)
+        if block=="full" and pending:
+            projection=_capacity(root,schedule,complete)
+            if not projection["known_floor_fits_current_free_storage"]:
+                raise ValueError("Insufficient combined smoke-derived free disk for remaining paper campaign")
+            setup=_json(root/"setup.json")
+            if setup["comprehensive_requested"] and not projection["complete_capacity_estimate"]:
+                raise ValueError("Comprehensive paper campaign has unprojected native stages")
+            print(json.dumps({"paper_capacity_before_full_block":projection},sort_keys=True),file=sys.stderr,flush=True)
         if not journal.exists():
             journal.mkdir(exist_ok=False);_write_json_new(journal/"plan.json",schedule)
         for stage in pending:
@@ -302,7 +325,7 @@ def collect(root,output):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--root",required=True)
     modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--plan",action="store_true");modes.add_argument("--status",action="store_true")
-    modes.add_argument("--run-block",choices=("smoke","full"));modes.add_argument("--collect");modes.add_argument("--reconcile-stage")
+    modes.add_argument("--run-block",choices=("smoke","full"));modes.add_argument("--collect");modes.add_argument("--reconcile-stage");modes.add_argument("--capacity",action="store_true")
     p.add_argument("--authorize-hls-max",type=int);p.add_argument("--authorize-vivado-max",type=int)
     a=p.parse_args(argv)
     try:
@@ -310,7 +333,7 @@ def main(argv=None):
             result=run_block(a.root,a.run_block,hls_max=a.authorize_hls_max,vivado_max=a.authorize_vivado_max)
         else:
             if a.authorize_hls_max is not None or a.authorize_vivado_max is not None:raise ValueError("Plan/status/collection authorize zero native calls")
-            result=_plan(a.root)[1] if a.plan else status(a.root) if a.status else reconcile_stage(a.root,a.reconcile_stage) if a.reconcile_stage else collect(a.root,a.collect)
+            result=_plan(a.root)[1] if a.plan else status(a.root) if a.status else reconcile_stage(a.root,a.reconcile_stage) if a.reconcile_stage else capacity(a.root) if a.capacity else collect(a.root,a.collect)
         print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
     except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
         print(f"Paper campaign stopped: {exc}",file=sys.stderr);return 2

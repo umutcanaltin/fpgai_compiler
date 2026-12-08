@@ -15,6 +15,8 @@ def setup_fixture(monkeypatch,tmp_path):
     schedule=campaign_schedule({"stages":stages,"maximum_registered_hls_calls":5,"maximum_registered_vivado_calls":0})
     schedule.update(setup_sha256="fixture",source_revision_sha="fixture",research_questions=[],source_coverage_blockers=[])
     monkeypatch.setattr(paper,"_plan",lambda root:(tmp_path,schedule))
+    monkeypatch.setattr(paper,"_capacity",lambda *a:{"known_floor_fits_current_free_storage":True,"complete_capacity_estimate":True})
+    (tmp_path/"setup.json").write_text(json.dumps({"comprehensive_requested":True}))
     calls=[]
     def invoke(argv,stdout,stderr,check):
         calls.append(argv)
