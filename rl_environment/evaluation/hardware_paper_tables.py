@@ -42,6 +42,8 @@ def physical_rows(stage,result,prepared):
                 "hls_cycles_times_routed_period_ns_estimate":obs.get("hls_cycles_times_routed_period_ns") if strict else None,
                 "routed_nets_complete":report.get("routed_nets_complete"),"internal_timing_met":timing.get("internal_timing_met"),
                 "drc_summary_verified":drc.get("summary_verified"),"drc_violations":drc.get("violations"),
+                "vivado_returncode":obs.get("vivado_returncode"),"vivado_timed_out":obs.get("vivado_timed_out"),
+                "vivado_duration_seconds":obs.get("vivado_duration_seconds"),
                 "board_latency_measured":False,"global_max_frequency_proven":False}
         for resource in ("lut","ff","dsp","bram"):values[resource]=utilization.get(resource)
         for group in ("setup","hold","pulse_width"):

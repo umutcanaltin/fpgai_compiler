@@ -1,5 +1,7 @@
 """Paper-wide scheduling and coverage contracts; no native execution."""
 
+from .hardware_physical_outcomes import AUDITED_ATTEMPT_STATUSES,FAILED_ATTEMPT
+
 SCHEMA="fpgai-research/rl-paper-campaign/v1"
 
 
@@ -54,7 +56,7 @@ def validate_case_result(stage,result,ids):
     field="completed_reference_cases" if reference else "completed_cases"
     rows=result.get(field,[result])
     key="task_id" if reference else "id"
-    statuses={"AUDITED_REFERENCE"} if reference else {"STRICT_CLEAN_DRC_OOC_E4","ROUTED_OBSERVATION_NOT_STRICT_E4"}
+    statuses={"AUDITED_REFERENCE"} if reference else AUDITED_ATTEMPT_STATUSES
     if (not isinstance(rows,list) or len(rows)!=len(ids) or {r[key] for r in rows}!=set(ids)
             or any(r["status"] not in statuses for r in rows)):
         raise ValueError("Original admitted case cohort incomplete or unaudited")
@@ -77,11 +79,12 @@ def check_stage_result(stage,result):
         if p["combined_floor_fits_current_free_storage"] is not True:raise ValueError("Smoke-derived storage capacity insufficient")
     if parts[-1]=="audit" and ("followup" in parts or "hybrid_physical" in parts):
         physical=result["physical"]
-        accepted={"STRICT_CLEAN_DRC_OOC_E4","ROUTED_OBSERVATION_NOT_STRICT_E4"}
+        accepted=AUDITED_ATTEMPT_STATUSES
         unavailable={"NO_QUALIFIED_HLS_CASE_NO_REPLACEMENT","ORIGINAL_RTL_UNAVAILABLE_NO_REPLACEMENT"}
         if any(r["status"] not in accepted|unavailable for r in physical):
             raise ValueError("Prepared physical cohort incomplete or unaudited")
         if any(r["status"] not in accepted for r in physical):limitations.append("some_registered_physical_selections_unavailable")
+        if any(r["status"]==FAILED_ATTEMPT for r in physical):limitations.append("some_audited_vivado_attempts_failed_no_E4_not_design_infeasibility")
         if "smoke" in parts and not any(r["strict_clean_DRC_E4"] is True for r in physical):
             raise ValueError("Physical smoke lacks a strict internally timing-qualified route")
         if "smoke" not in parts and not any(r["strict_clean_DRC_E4"] is True for r in physical):

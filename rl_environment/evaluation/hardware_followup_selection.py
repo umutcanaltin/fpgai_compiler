@@ -1,5 +1,6 @@
 """Outcome-independent follow-up cohorts and feasible HLS case selection."""
 from math import isfinite
+from .hardware_physical_outcomes import FAILED_ATTEMPT
 from ..clock_actions import CLOCK_MIN_NS, CLOCK_MAX_NS, normalize_clock_period_ns
 
 # Fixed before any native result; relative to the selected HLS design only.
@@ -29,6 +30,7 @@ def summarize_routed_clock_sweep(rows, observations):
     for (task, method), group in sorted(groups.items()):
         passed = []
         pending = 0
+        failed_attempts = 0
         for row in group:
             obs = by_id[row['id']]
             strict = obs['strict_clean_DRC_E4']
@@ -40,6 +42,8 @@ def summarize_routed_clock_sweep(rows, observations):
                         or obs['validated_routed_requested_frequency_mhz'] != 1000. / row['clock_ns']):
                     raise ValueError("Qualified routed clock differs from registered period")
                 passed.append(row)
+            elif obs['status'] == FAILED_ATTEMPT and row['prepared']:
+                failed_attempts += 1
             elif obs['status'] != 'ROUTED_OBSERVATION_NOT_STRICT_E4' and row['prepared']:
                 pending += 1
         best = min(passed, key=lambda x: x['clock_ns']) if passed else None
@@ -49,7 +53,9 @@ def summarize_routed_clock_sweep(rows, observations):
             'registered_periods_ns': sorted(r['clock_ns'] for r in group if 'clock_ns' in r),
             'prepared_count': sum(r['prepared'] for r in group),
             'strict_qualified_count': len(passed), 'pending_or_unaudited_count': pending,
+            'audited_failed_attempt_count_no_E4':failed_attempts,
             'all_registered_candidates_audited': all(r['prepared'] for r in group) and pending == 0,
+            'all_registered_candidates_have_routed_observations':all(r['prepared'] for r in group) and pending == 0 and failed_attempts == 0,
             'fastest_observed_strict_period_ns': best['clock_ns'] if best else None,
             'fastest_observed_strict_frequency_mhz': 1000. / best['clock_ns'] if best else None,
             'fastest_observed_case_id': best['id'] if best else None,

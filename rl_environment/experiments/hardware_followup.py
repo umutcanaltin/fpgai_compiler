@@ -18,6 +18,8 @@ from .hardware_experiment import _rebuild, _full_acceptance, audit_job, _case_to
 from .hardware_campaign import _environment, _regular_file, _read_jsonl, _write_json_new
 from ..evaluation.hardware_followup_selection import select_trial, routed_periods, summarize_routed_clock_sweep
 from ..evaluation.hardware_case_batch import authorized_case_ids, assert_fresh_physical
+from ..evaluation.hardware_physical_outcomes import FAILED_ATTEMPT,validate_attempt
+from ..evaluation.hardware_paper_verification import file_sha
 from ..infrastructure.hardware_native import execute_native_case, audit_native_case, planned_case
 from ..environments.hardware_gym import _validated_native_result
 from fpgai_research.toolchains.vivado.project import make_vivado_tcl
@@ -208,13 +210,31 @@ def _physical_result(dest,row):
     _verify_inputs(dest,row);vd=dest/"vivado";receipt=vd/"vivado_invocation.json"
     if not receipt.exists():return {"id":row["id"],"status":"ATTEMPT_WITHOUT_RECEIPT" if (vd/".launch.lock").exists() else "PREPARED_NOT_RUN","strict_clean_DRC_E4":False}
     _regular_file(receipt)
-    inv=_attested(receipt,"vivado",vd/"run_vivado.tcl",dest/"model.cpp",dest/"tb.cpp")
+    inv=json.loads(receipt.read_text())
     inventory=row["rtl_inventory"]
-    if (not _native_tool_identity(inv,"vivado") or inv["rtl_input_sha256"]!=inventory["rtl_sha256"]
-        or inv["rom_input_sha256"]!=inventory["rom_sha256"] or inv.get("inputs_stable_during_execution") is not True
-        or inv.get("rom_inputs_stable_during_execution") is not True or inv.get("staged_rom_inputs_stable_during_execution") is not True
-        or not compare_staged_roms(vd,inventory["rom_sha256"])["matches_original_roms"]):
+    if (not _native_tool_identity(inv,"vivado") or
+            not compare_staged_roms(vd,inventory["rom_sha256"])["matches_original_roms"]):
         raise ValueError("Original Vivado invocation/RTL/ROM provenance not qualified")
+    def original_sha(path):
+        if path.is_symlink() or not path.is_file() or path.resolve()!=path.absolute():
+            raise ValueError("Unsafe original physical artifact")
+        return file_sha(path)
+    sources={"model_cpp":original_sha(dest/"model.cpp"),"testbench_cpp":original_sha(dest/"tb.cpp"),
+             "tcl":original_sha(vd/"run_vivado.tcl")}
+    logs={name:original_sha(vd/"logs"/f"vivado.{name}.log") for name in ("stdout","stderr")}
+    reports={}
+    for name in ("route_status.rpt","timing_summary.rpt","utilization.rpt","drc.rpt"):
+        path=vd/"reports"/name
+        if path.exists() or path.is_symlink():reports[name]=original_sha(path)
+    outcome=validate_attempt(inv,sources=sources,logs=logs,reports=reports,inventory=inventory,cwd=str(vd.resolve()))
+    if outcome==FAILED_ATTEMPT:
+        return {"id":row["id"],"status":FAILED_ATTEMPT,"strict_clean_DRC_E4":False,
+                "original_hls_estimated_latency_ns":row["original_qualified_hls_latency_ns"],
+                "original_hls_requested_clock_ns":row["original_hls_requested_clock_ns"],
+                "requested_clock_ns":row["clock_ns"],"validated_routed_requested_frequency_mhz":None,
+                "vivado_returncode":inv["returncode"],"vivado_timed_out":inv["timed_out"],
+                "vivado_duration_seconds":inv["duration_seconds"],"original_invocation_sha256":_sha(receipt),
+                "design_infeasibility_proven":False,"routed_maximum_frequency_proven":False,"board_inference_measured":False}
     result=parse_vivado_reports(vd)
     if (set(result["raw_report_sha256"])!={"route_status.rpt","timing_summary.rpt","utilization.rpt","drc.rpt"}
         or any(inv["fresh_report_sha256"].get(n)!=d for n,d in result["raw_report_sha256"].items())):

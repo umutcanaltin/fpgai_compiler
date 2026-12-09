@@ -16,6 +16,7 @@ from .hardware_followup import (_sha,_digest,_stage_physical,_verify_inputs,_phy
 from .hardware_campaign import _regular_file,_write_json_new
 from ..evaluation.hardware_hybrid_physical import selected_trial,periods
 from ..evaluation.hardware_followup_selection import summarize_routed_clock_sweep
+from ..evaluation.hardware_physical_outcomes import AUDITED_ATTEMPT_STATUSES
 from fpgai_research.toolchains.vivado.project import make_vivado_tcl
 from fpgai_research.toolchains.vivado.rtl_inputs import inventory_vitis_rtl
 from fpgai_research.experiments.results import _attested,_native_tool_identity
@@ -118,7 +119,7 @@ def _observations(root,doc):
             # HLS schedule cycles at a physically qualified period is only
             # a derived estimate, never RTL/board-measured inference latency.
             obs["hls_cycles_times_routed_period_ns"]=row["original_hls_cycles"]*row["clock_ns"] if obs["strict_clean_DRC_E4"] else None
-            if (root/"physical"/row["id"]/"vivado"/"vivado_invocation.json").is_file() and obs["status"] in ("STRICT_CLEAN_DRC_OOC_E4","ROUTED_OBSERVATION_NOT_STRICT_E4"):
+            if (root/"physical"/row["id"]/"vivado"/"vivado_invocation.json").is_file() and obs["status"] in AUDITED_ATTEMPT_STATUSES:
                 inv=json.loads(_regular_file(root/"physical"/row["id"]/"vivado"/"vivado_invocation.json").read_text())
                 obs["vivado_identity"]={"executable":inv["executable"],"version":inv["tool_version_output"]}
             rows.append(obs)
@@ -138,9 +139,9 @@ def _physical_smoke(saved,root,smoke_warm_root,smoke_physical_root,*,measurement
     observations=_observations(sr,doc)
     ready={r["id"] for r in doc["physical_cases"] if r["prepared"]}
     audited=[o for o in observations if o["id"] in ready]
-    if (not ready or any(o["status"] not in ("STRICT_CLEAN_DRC_OOC_E4","ROUTED_OBSERVATION_NOT_STRICT_E4") for o in audited)
+    if (not ready or any(o["status"] not in AUDITED_ATTEMPT_STATUSES for o in audited)
         or not any(o["strict_clean_DRC_E4"] for o in audited)):
-        raise ValueError("Physical smoke must complete all prepared cases and qualify at least one internal route")
+        raise ValueError("Physical smoke must audit all prepared attempts and qualify at least one internal route")
     identities={json.dumps(o["vivado_identity"],sort_keys=True) for o in audited}
     if len(identities)!=1:raise ValueError("Mixed physical smoke tool identities")
     if measurements is not None:

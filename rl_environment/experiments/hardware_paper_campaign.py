@@ -313,6 +313,12 @@ def verify_results(root):
 
 
 def collect(root,output,*,verified=False):
+    root=Path(root).expanduser().absolute()
+    with exclusive_job(root/"paper_campaign_journal","paper_block"):
+        return _collect(root,output,verified=verified)
+
+
+def _collect(root,output,*,verified=False):
     """Create-only index + copies of original audited reports; no vendor calls.
 
     Does not rerun raw native audits. Every derived artifact is hash-bound to
