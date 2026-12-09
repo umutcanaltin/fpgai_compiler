@@ -321,8 +321,8 @@ def collect(root,output,*,verified=False):
 def _collect(root,output,*,verified=False):
     """Create-only index + copies of original audited reports; no vendor calls.
 
-    Does not rerun raw native audits. Every derived artifact is hash-bound to
-    its successful original report stage, which performed the underlying audit.
+    Verified mode regenerates result-stage audits before collection. Otherwise
+    every derived artifact is hash-bound to its successful original report stage.
     """
     root,schedule=_plan(root)
     journal,complete,blocked=_journal(root,schedule)
@@ -331,10 +331,12 @@ def _collect(root,output,*,verified=False):
     output=Path(output).expanduser().absolute()
     if output.exists() or output.is_symlink() or output.resolve().is_relative_to(root.resolve()) and output.parent!=root:
         raise ValueError("Paper bundle needs fresh external or direct-child output root")
-    verification=None
+    verification=None;accounting=None
     if verified:
         from .hardware_paper_verification import verify_completed
         verification=verify_completed(root,schedule,journal,complete)
+        from .hardware_paper_native_ledger import native_ledger
+        native_rows,native_stages,accounting=native_ledger(root,schedule,complete)
     questions=[]
     for q in schedule["research_questions"]:
         limits=[{"stage":s,"limitation":v} for s in q["result_stages"] for v in complete[s]["limitations"]]
@@ -372,7 +374,11 @@ def _collect(root,output,*,verified=False):
         csv_new(stage/"paper_physical_cases.csv",physical)
         csv_new(stage/"paper_routed_clock_sweeps.csv",sweeps)
         csv_new(stage/"paper_reference_cases.csv",references)
-        if verification is not None:_write_json_new(stage/"paper_independent_verification.json",verification)
+        if verification is not None:
+            _write_json_new(stage/"paper_independent_verification.json",verification)
+            csv_new(stage/"paper_native_invocations.csv",native_rows)
+            csv_new(stage/"paper_native_stage_costs.csv",native_stages)
+            _write_json_new(stage/"paper_native_accounting.json",accounting)
         summary={"schema":SCHEMA,"source_revision_sha":schedule["source_revision_sha"],"setup_sha256":schedule["setup_sha256"],
                  "status":"REGISTERED_RUNNERS_COMPLETED_RESULTS_INDEXED","research_questions":questions,"artifacts":artifacts,
                  "source_coverage_blockers":schedule["source_coverage_blockers"],
@@ -384,6 +390,8 @@ def _collect(root,output,*,verified=False):
                  "native_calls_by_collection":0,"original_audited_reports_reused":True,
                  "raw_native_evidence_reaudited_by_collection":verification is not None,
                  "independent_result_stage_verification":verification is not None,
+                 "receipt_backed_native_accounting":accounting,
+                 "native_accounting_files":["paper_native_invocations.csv","paper_native_stage_costs.csv","paper_native_accounting.json"] if accounting is not None else [],
                  "verification_scope":"registered_result_stage_audits" if verification is not None else "original_report_hashes_only",
                  "statistical_superiority_claimed":False,
                  "files_sha256":{str(p.relative_to(stage)):_sha(p) for p in sorted(stage.rglob("*")) if p.is_file()}}
