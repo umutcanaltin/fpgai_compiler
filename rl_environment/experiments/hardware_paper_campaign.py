@@ -303,7 +303,16 @@ def reconcile_stage(root,ident):
         return {"schema":SCHEMA,"status":"STAGE_RECONCILED_WITH_ZERO_NATIVE_CALLS","stage":ident}
 
 
-def collect(root,output):
+def verify_results(root):
+    root,schedule=_plan(root)
+    with exclusive_job(root/"paper_campaign_journal","paper_block"):
+        journal,complete,blocked=_journal(root,schedule)
+        if blocked:raise ValueError("Resolve interrupted original stages before paper verification")
+        from .hardware_paper_verification import verify_completed
+        return verify_completed(root,schedule,journal,complete)
+
+
+def collect(root,output,*,verified=False):
     """Create-only index + copies of original audited reports; no vendor calls.
 
     Does not rerun raw native audits. Every derived artifact is hash-bound to
@@ -316,6 +325,10 @@ def collect(root,output):
     output=Path(output).expanduser().absolute()
     if output.exists() or output.is_symlink() or output.resolve().is_relative_to(root.resolve()) and output.parent!=root:
         raise ValueError("Paper bundle needs fresh external or direct-child output root")
+    verification=None
+    if verified:
+        from .hardware_paper_verification import verify_completed
+        verification=verify_completed(root,schedule,journal,complete)
     questions=[]
     for q in schedule["research_questions"]:
         limits=[{"stage":s,"limitation":v} for s in q["result_stages"] for v in complete[s]["limitations"]]
@@ -353,6 +366,7 @@ def collect(root,output):
         csv_new(stage/"paper_physical_cases.csv",physical)
         csv_new(stage/"paper_routed_clock_sweeps.csv",sweeps)
         csv_new(stage/"paper_reference_cases.csv",references)
+        if verification is not None:_write_json_new(stage/"paper_independent_verification.json",verification)
         summary={"schema":SCHEMA,"source_revision_sha":schedule["source_revision_sha"],"setup_sha256":schedule["setup_sha256"],
                  "status":"REGISTERED_RUNNERS_COMPLETED_RESULTS_INDEXED","research_questions":questions,"artifacts":artifacts,
                  "source_coverage_blockers":schedule["source_coverage_blockers"],
@@ -362,7 +376,10 @@ def collect(root,output):
                  "paper_table_files":["paper_evidence_index.csv","paper_stage_budget_ledger.csv","paper_physical_cases.csv",
                                       "paper_routed_clock_sweeps.csv","paper_reference_cases.csv"],
                  "native_calls_by_collection":0,"original_audited_reports_reused":True,
-                 "raw_native_evidence_reaudited_by_collection":False,"statistical_superiority_claimed":False,
+                 "raw_native_evidence_reaudited_by_collection":verification is not None,
+                 "independent_result_stage_verification":verification is not None,
+                 "verification_scope":"registered_result_stage_audits" if verification is not None else "original_report_hashes_only",
+                 "statistical_superiority_claimed":False,
                  "files_sha256":{str(p.relative_to(stage)):_sha(p) for p in sorted(stage.rglob("*")) if p.is_file()}}
         _write_json_new(stage/"paper_results_manifest.json",summary)
         if output.exists() or output.is_symlink():raise FileExistsError("Paper results output appeared")
@@ -373,7 +390,7 @@ def collect(root,output):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--root",required=True)
     modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--plan",action="store_true");modes.add_argument("--status",action="store_true")
-    modes.add_argument("--run-block",choices=("smoke","full"));modes.add_argument("--collect");modes.add_argument("--reconcile-stage");modes.add_argument("--capacity",action="store_true")
+    modes.add_argument("--run-block",choices=("smoke","full"));modes.add_argument("--collect");modes.add_argument("--collect-verified");modes.add_argument("--verify-results",action="store_true");modes.add_argument("--reconcile-stage");modes.add_argument("--capacity",action="store_true")
     p.add_argument("--authorize-hls-max",type=int);p.add_argument("--authorize-vivado-max",type=int)
     a=p.parse_args(argv)
     try:
@@ -381,7 +398,7 @@ def main(argv=None):
             result=run_block(a.root,a.run_block,hls_max=a.authorize_hls_max,vivado_max=a.authorize_vivado_max)
         else:
             if a.authorize_hls_max is not None or a.authorize_vivado_max is not None:raise ValueError("Plan/status/collection authorize zero native calls")
-            result=_plan(a.root)[1] if a.plan else status(a.root) if a.status else reconcile_stage(a.root,a.reconcile_stage) if a.reconcile_stage else capacity(a.root) if a.capacity else collect(a.root,a.collect)
+            result=_plan(a.root)[1] if a.plan else status(a.root) if a.status else reconcile_stage(a.root,a.reconcile_stage) if a.reconcile_stage else capacity(a.root) if a.capacity else verify_results(a.root) if a.verify_results else collect(a.root,a.collect_verified or a.collect,verified=bool(a.collect_verified))
         print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
     except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
         print(f"Paper campaign stopped: {exc}",file=sys.stderr);return 2
