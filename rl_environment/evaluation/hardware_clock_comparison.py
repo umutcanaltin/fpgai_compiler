@@ -13,7 +13,9 @@ def clock_comparison_contract(regimes):
             "all_native_budgets_matched": True,
             "both_full_studies_required": True,
             "intervals_or_significance_claims": False,
-            "training_and_search_regimes_change_together": True}
+            "training_and_search_regimes_change_together": True,
+            "secondary_latency_decomposition":{"budgets":"first_and_final","conditional_on_both_qualified":True,
+                "same_best_latency_selection":True,"descriptive_not_causal":True,"native_calls":0}}
 
 
 def clock_budget_summary(rows, *, seeds, tasks, calls):

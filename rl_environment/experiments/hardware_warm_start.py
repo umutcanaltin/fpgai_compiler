@@ -351,12 +351,18 @@ def report(saved,root,output,*,smoke_root=None):
                       ("random_pool_init_search","surrogate_init_search"),("surrogate_init_search","macro_trained_init_search"),
                       ("cold_search","macro_no_message_passing_search"),("cold_search","macro_no_contract_features_search")])
     contrasts.extend(tuple(pair) for pair in reg["macro_representation_ablations"]["secondary_contrasts"])
+    from ..evaluation.hardware_latency_decomposition import decompose_pair,summarize_decomposition
+    decomposition=[]
     for seed in saved["options"]["seeds"]:
         for baseline,candidate in contrasts:
             a,b=(runs[f"s{seed}_{arm}"] for arm in (baseline,candidate))
             for ids,curve_rows,long_rows in ((primary_ids,curves,extended),(application_ids,application_curves,application_extended)):
                 if not ids:continue
                 aa,bb=({k:v[k] for k in ids} for v in (a,b))
+                for task_id in ids:
+                    for budget in sorted({1,calls}):
+                        decomposition.append(decompose_pair(aa[task_id],bb[task_id],seed=seed,task_id=task_id,
+                            baseline=baseline,candidate=candidate,budget=budget,cohort="base" if ids is primary_ids else "trained_application"))
                 curve_rows.extend(paired_budget_rows({k:v[:calls] for k,v in aa.items()},{k:v[:calls] for k,v in bb.items()},
                     seed=seed,split=reg["split"],baseline_label=baseline,candidate_label=candidate,calls=calls))
                 if baseline in COLD_ARMS and candidate not in COLD_ARMS:
@@ -434,6 +440,9 @@ def report(saved,root,output,*,smoke_root=None):
     _csv(output/"macro_training_pass_curves.csv",training_curves)
     _csv(output/"training_amortization.csv",amortization)
     _csv(output/"source_candidate_pools.csv",pool_rows)
+    decomposition_summary=summarize_decomposition(decomposition,seeds=seeds,cohorts={"base":primary_ids,"trained_application":application_ids})
+    _csv(output/"latency_decomposition_trials.csv",decomposition)
+    _csv(output/"latency_decomposition_summary.csv",decomposition_summary)
     _csv(output/"frozen_qor_predictions.csv",qor_rows)
     _csv(output/"frozen_qor_calibration.csv",[{"cohort":name,**row} for name,v in qor_summaries.items() for row in v["calibration_bins"]])
     _csv(output/"frozen_qor_metrics.csv",[{"cohort":name,**row} for name,v in qor_summaries.items() for row in v["arm_metrics"]])
@@ -450,6 +459,7 @@ def report(saved,root,output,*,smoke_root=None):
             "supervised_training_receipts":[{"seed":seed,**surrogates[seed][1]} for seed in seeds],
             "publication_figures":figures,"architecture_summary_rows":len(architecture_rows),
             "secondary_frozen_qor_diagnostics":qor_summaries,
+            "secondary_latency_decomposition":decomposition_summary,
             "macro_training_diagnostic_rows":len(diagnostics),"macro_training_pass_curves":training_curves,
             "primary_base_task_ids":primary_ids,"secondary_application_task_ids":application_ids,
             "secondary_application_endpoints":application_summary,"native_application_classification_accuracy_measured":False,

@@ -37,7 +37,8 @@ def compare_setup(root, output):
         raise ValueError("Clock studies use differing original Vitis tool identities")
     seeds=fixed["options"]["seeds"]
     tasks=fixed["registered_analysis"]["primary_test_task_ids"]
-    rows=[]
+    from ..evaluation.hardware_latency_decomposition import decompose_pair,summarize_decomposition
+    rows=[];decomposition=[]
     calls=None
     for method in METHODS:
         for seed in seeds:
@@ -50,18 +51,24 @@ def compare_setup(root, output):
             if calls!=n:raise ValueError("Different treatment budgets")
             a={t:[r for r in fjobs[job] if r["task_id"]==t] for t in tasks}
             b={t:[r for r in sjobs[job] if r["task_id"]==t] for t in tasks}
+            for task in tasks:
+                for budget in sorted({1,n}):
+                    decomposition.append(decompose_pair(a[task],b[task],seed=seed,task_id=task,baseline=method+"_fixed",candidate=method+"_search",budget=budget,cohort="base"))
             for row in paired_budget_rows(a,b,seed=seed,split="test",baseline_label="fixed",
                                           candidate_label="search",calls=n):
                 rows.append({"method":method,"seed":seed,"task_id":row["task_id"],
                              "budget":row["budget"],"fixed_best_ns":row["baseline_best_ns"],
                              "search_best_ns":row["candidate_best_ns"]})
     summaries,interactions=clock_budget_summary(rows,seeds=seeds,tasks=tasks,calls=calls)
+    decomposition_summary=summarize_decomposition(decomposition,seeds=seeds,cohorts={"base":tasks})
     output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(dir=output.parent,prefix=".clock-comparison-") as tmp:
         stage=Path(tmp)/"comparison";stage.mkdir()
         _csv(stage/"paired_clock_trials.csv",rows)
         _csv(stage/"clock_budget_summary.csv",summaries)
         _csv(stage/"learning_advantage_by_clock.csv",interactions)
+        _csv(stage/"latency_decomposition_trials.csv",decomposition)
+        _csv(stage/"latency_decomposition_summary.csv",decomposition_summary)
         result={"schema":"fpgai-research/rl-matched-clock-comparison/v1",
                 "source_revision_sha":fixed["source_revision_sha"],
                 "registered_clock_comparison":setup["registered_clock_comparison"],
@@ -72,6 +79,7 @@ def compare_setup(root, output):
                 "final_budget":calls,"final_budget_summaries":[x for x in summaries if x["budget"]==calls],
                 "final_budget_learning_advantage":[x for x in interactions if x["budget"]==calls],
                 "native_calls_by_comparison":0,"independent_clock_cohorts_claimed":False,
+                "secondary_latency_decomposition":decomposition_summary,
                 "isolated_causal_clock_head_effect_claimed":False,"physical_speedup_claimed":False,
                 "statistical_superiority_claimed":False}
         _write_json_new(stage/"summary.json",result)

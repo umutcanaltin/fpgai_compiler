@@ -92,6 +92,8 @@ def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, cal
                 "secondary_frozen_diagnostics":{"cohort":"first_original_random_and_ranked_pool_native_trials",
                     "metrics":["brier_score","conditional_log_latency_mae","five_fixed_calibration_bins","distinct_both_qualified_pairwise_concordance"],
                     "base_and_application_cohorts_separate":True,"no_unevaluated_labels":True,"native_calls":0}},
+            "secondary_latency_decomposition":{"budgets":"first_and_equal_final","conditional_on_both_qualified":True,
+                "all_registered_contrasts":True,"base_and_application_cohorts_separate":True,"descriptive_not_causal":True,"native_calls":0},
             "first_candidate_counts_as_native_call":True,"calls_per_task":calls,
             "jobs":jobs,"max_native_calls":training+evaluation,
             "existing_incremental_ppo_separate":True,"global_optimum_claimed":False}
