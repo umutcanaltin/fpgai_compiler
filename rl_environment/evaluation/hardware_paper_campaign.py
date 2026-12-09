@@ -31,6 +31,23 @@ def campaign_schedule(manifest):
             "smoke_barrier_before_full":True,"native_launches_authorized":False}
 
 
+def remaining_block_maxima(schedule,completed):
+    stages=schedule["stages"]
+    if not set(completed)<={s["id"] for s in stages}:raise ValueError("Unknown completed stage")
+    return {b:{t:sum(s["max_"+t+"_calls"] for s in stages if s["block"]==b and s["id"] not in completed)
+               for t in ("hls","vivado")} for b in ("smoke","full")}
+
+
+def admit_all(schedule,completed,*,hls_max,vivado_max):
+    """Authorize the exact total remaining ceiling, before any smoke launch."""
+    maxima=remaining_block_maxima(schedule,completed)
+    for tool,auth in (("hls",hls_max),("vivado",vivado_max)):
+        expected=sum(v[tool] for v in maxima.values())
+        if type(auth) is not int or auth!=expected:
+            raise ValueError(f"Exact remaining whole-paper {tool} upper-bound authorization required: {expected}")
+    return maxima
+
+
 def admit_block(schedule,block,completed,*,hls_max,vivado_max):
     """Exact authorization of remaining registered upper bounds, not actual calls."""
     stages=schedule["stages"];ids={s["id"] for s in stages}

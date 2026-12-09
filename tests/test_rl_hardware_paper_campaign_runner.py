@@ -59,3 +59,28 @@ def test_failed_stage_requires_explicit_zero_call_reconciliation(tmp_path,monkey
     assert (tmp_path/"paper_campaign_journal"/"search.smoke"/"stdout.log").read_text()==""
     assert (tmp_path/"paper_campaign_journal"/"search.smoke"/"recovery_000000"/"stderr.log").is_file()
     assert (tmp_path/"paper_campaign_journal"/"search.smoke"/"recovery_000001"/"result.json").is_file()
+
+
+def test_all_paper_prevalidates_both_budgets_and_runs_verified_collection(tmp_path,monkeypatch):
+    _,calls=setup_fixture(monkeypatch,tmp_path)
+    out=tmp_path/"bundle"
+    with pytest.raises(ValueError,match="whole-paper"):paper.run_all(tmp_path,out,hls_max=4,vivado_max=0)
+    assert not calls
+    def collect(root,output,*,verified):
+        assert verified and len(calls)==2
+        output.mkdir();(output/"paper_results_manifest.json").write_text("{}")
+        return {"receipt_backed_native_accounting":{"fixture":True}}
+    monkeypatch.setattr(paper,"_collect",collect)
+    result=paper.run_all(tmp_path,out,hls_max=5,vivado_max=0)
+    assert result["status"]=="PAPER_CAMPAIGN_COMPLETED_VERIFIED_BUNDLE"
+    assert [r[-1] for r in calls]==["2","3"]
+    assert result["receipt_backed_native_accounting"]=={"fixture":True}
+
+
+def test_all_paper_does_not_bypass_capacity_gate(tmp_path,monkeypatch):
+    _,calls=setup_fixture(monkeypatch,tmp_path)
+    monkeypatch.setattr(paper,"_capacity",lambda *a:{"known_floor_fits_current_free_storage":False})
+    out=tmp_path/"bundle"
+    with pytest.raises(ValueError,match="Insufficient combined"):paper.run_all(tmp_path,out,hls_max=5,vivado_max=0)
+    assert len(calls)==1 and not out.exists()
+    assert paper.status(tmp_path)["remaining_block_maxima"]["full"]["hls"]==3
