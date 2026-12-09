@@ -324,7 +324,8 @@ def report(saved,root,output,*,smoke_root=None):
         runs[job["id"]]=_job(saved,root,tasks,reg,job,acceptance,sources[job["seed"]],run=False,macro_checkpoint=_checkpoint_for(checkpoints,job),
             surrogate=surrogates.get(job["seed"]) if job["arm"]=="surrogate_init_search" else None)
     # Both source-pool arms must see the same candidates before native feedback.
-    pool_rows=[]
+    from ..evaluation.hardware_qor_diagnostics import pool_diagnostics,summarize_diagnostics
+    pool_rows=[];qor_rows=[]
     for seed in saved["options"]["seeds"]:
         for task_id in reg["jobs"][0]["task_ids"]:
             a=_json(root/f"s{seed}_random_pool_init_search"/task_id/"initialization.json")["source_pool"]
@@ -332,10 +333,14 @@ def report(saved,root,output,*,smoke_root=None):
             def identities(pool):return [(x["state_sha256"],x["source_edits"]) for x in pool["candidates"]]
             if a["pool_seed"]!=b["pool_seed"] or identities(a)!=identities(b) or a["selected_index"]!=0:
                 raise ValueError("Random and supervised arms received different source pools")
+            qor_rows.extend(pool_diagnostics(a,b,runs[f"s{seed}_random_pool_init_search"][task_id][0],
+                runs[f"s{seed}_surrogate_init_search"][task_id][0],seed=seed,task_id=task_id,reference_ns=saved["options"]["reward_reference_ns"]))
             pool_rows.append({"seed":seed,"task_id":task_id,"candidate_count":len(a["candidates"]),
                 "distinct_states":len({x["state_sha256"] for x in a["candidates"]}),"surrogate_selected_index":b["selected_index"]})
     curves=[];application_curves=[];application_extended=[];eff=[];summaries=[];extended=[];equal_summary=[];strata_summary=[]
     primary_ids=reg["primary_task_ids"];application_ids=reg["secondary_application_task_ids"]
+    qor_summaries={name:summarize_diagnostics([r for r in qor_rows if r["task_id"] in ids],seeds=saved["options"]["seeds"],tasks=ids)
+        for name,ids in (("base",primary_ids),("trained_application",application_ids)) if ids}
     calls=reg["calls_per_task"];long_calls=reg["extended_cold_calls_per_task"]
     contrasts=[("cold_search",arm) for arm in ("untrained_init_search","trained_init_search","trained_init_policy","macro_trained_init_search","cold_bottleneck")]
     contrasts.extend([("untrained_init_search","trained_init_search"),("untrained_init_search","macro_trained_init_search"),
@@ -429,6 +434,9 @@ def report(saved,root,output,*,smoke_root=None):
     _csv(output/"macro_training_pass_curves.csv",training_curves)
     _csv(output/"training_amortization.csv",amortization)
     _csv(output/"source_candidate_pools.csv",pool_rows)
+    _csv(output/"frozen_qor_predictions.csv",qor_rows)
+    _csv(output/"frozen_qor_calibration.csv",[{"cohort":name,**row} for name,v in qor_summaries.items() for row in v["calibration_bins"]])
+    _csv(output/"frozen_qor_metrics.csv",[{"cohort":name,**row} for name,v in qor_summaries.items() for row in v["arm_metrics"]])
     if application_ids:
         _csv(output/"application_budget_curves.csv",application_curves)
         _csv(output/"application_final_budget_summary.csv",application_summary)
@@ -441,6 +449,7 @@ def report(saved,root,output,*,smoke_root=None):
             "extended_budget_endpoints":extended_summary,"training_amortization":amortization,
             "supervised_training_receipts":[{"seed":seed,**surrogates[seed][1]} for seed in seeds],
             "publication_figures":figures,"architecture_summary_rows":len(architecture_rows),
+            "secondary_frozen_qor_diagnostics":qor_summaries,
             "macro_training_diagnostic_rows":len(diagnostics),"macro_training_pass_curves":training_curves,
             "primary_base_task_ids":primary_ids,"secondary_application_task_ids":application_ids,
             "secondary_application_endpoints":application_summary,"native_application_classification_accuracy_measured":False,

@@ -117,7 +117,7 @@ def paper_questions(schedule,coverage):
         row("RQ1","Does learned joint architecture/clock selection improve qualified latency over matched controls?",
             ["search.publication"],"Primary base-graph paired results; both-feasible latency ratio and feasibility separately."),
         row("RQ2","How many original synthesis evaluations does a learned initialization save?",
-            ["search.warm.report"],"Equal budgets and longer cold reference, not a global optimum; include training amortization."),
+            ["search.warm.report"],"Equal budgets and longer cold reference, not a global optimum; include training amortization and frozen supervised QoR diagnostics."),
         row("RQ3","Which representation and clock decisions contribute to performance?",
             ["search.publication","search.warm.report","clock_comparison"],"Matched ablations; fixed/search cohorts share graphs, not independent samples."),
         row("RQ4","Does learning transfer to unseen graph structures, broad operator families and another device?",

@@ -88,7 +88,10 @@ def warm_start_contract(*, profile, clock_regime, reward_mode, seeds, tasks, cal
             "informed_control_is_not_external_AutoDSE":True,
             "supervised_control":{"training_labels":"same_seed_audited_macro_training_cases","additional_native_training_calls":0,
                 "candidate_pool_size":8,"epochs":12,"batch_size":16,"hidden":64,
-                "same_random_pool_control":True,"no_test_updates":True,"not_external_HARP_or_Active_CEM":True},
+                "same_random_pool_control":True,"no_test_updates":True,"not_external_HARP_or_Active_CEM":True,
+                "secondary_frozen_diagnostics":{"cohort":"first_original_random_and_ranked_pool_native_trials",
+                    "metrics":["brier_score","conditional_log_latency_mae","five_fixed_calibration_bins","distinct_both_qualified_pairwise_concordance"],
+                    "base_and_application_cohorts_separate":True,"no_unevaluated_labels":True,"native_calls":0}},
             "first_candidate_counts_as_native_call":True,"calls_per_task":calls,
             "jobs":jobs,"max_native_calls":training+evaluation,
             "existing_incremental_ppo_separate":True,"global_optimum_claimed":False}
