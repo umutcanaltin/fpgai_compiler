@@ -109,8 +109,9 @@ def _episode(saved,job,task,agent,root,*,run,acceptance,calls,surrogate=None):
         if job["arm"] in COLD_ARMS:
             state,trace=env.initial,[]
         elif job["arm"] in POOL_ARMS:
-            pool_seed=int.from_bytes(sha256(f"{job['seed']}:{task.id}:source_pool".encode()).digest()[:8],"big")
-            pool=random_source_pool(env,edits=depth,seed=pool_seed)
+            from ..evaluation.hardware_preflight_receipt import SOURCE_POOL_SIZE,source_pool_seed
+            pool_seed=source_pool_seed(job["seed"],task.id)
+            pool=random_source_pool(env,edits=depth,seed=pool_seed,pool_size=SOURCE_POOL_SIZE)
             if job["arm"]=="surrogate_init_search":
                 if surrogate is None:raise ValueError("Missing audited supervised model")
                 model,identity=surrogate

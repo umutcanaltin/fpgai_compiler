@@ -560,13 +560,15 @@ def source_preflight(tasks, *, clock_regime, reward_mode, reward_reference_ns,
                             if len({v["initial_policy_sha256"] for v in variant_checks})!=1:
                                 raise RuntimeError("Macro ablations do not share identical initial tensors")
                             fresh,_=env.reset(seed=representative["seed"])
-                            pool=random_source_pool(env,edits=depth,seed=representative["seed"],pool_size=2)
+                            from ..evaluation.hardware_preflight_receipt import SOURCE_POOL_SIZE,source_pool_seed
+                            pool_seed=source_pool_seed(representative["seed"],task.id)
+                            pool=random_source_pool(env,edits=depth,seed=pool_seed,pool_size=SOURCE_POOL_SIZE)
                             for candidate,_,_ in pool:package_check(candidate)
-                            if len(pool)!=2 or env.calls or env.history:
+                            if len(pool)!=SOURCE_POOL_SIZE or env.calls or env.history:
                                 raise RuntimeError("Random source pool preflight consumed native feedback")
                             warm_preflight={"representative_seed":representative["seed"],"max_source_edits":depth,
                                 "macro_representation_variants":variant_checks,
-                                "source_pool_preflight_size":len(pool),
+                                "source_pool_preflight_size":len(pool),"source_pool_seed":pool_seed,
                                 "source_pool_state_sha256":[candidate.state_sha256 for candidate,_,_ in pool],
                                 "native_vitis_calls":0,"policy_updates":0}
                 checks.append({

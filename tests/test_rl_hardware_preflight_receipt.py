@@ -1,7 +1,7 @@
 """Pure source-receipt regression fixtures, not native evidence."""
 from copy import deepcopy
 import pytest
-from rl_environment.evaluation.hardware_preflight_receipt import validate_preflight,VARIANTS
+from rl_environment.evaluation.hardware_preflight_receipt import validate_preflight,VARIANTS,SOURCE_POOL_SIZE,source_pool_seed
 
 
 def fixture():
@@ -14,7 +14,7 @@ def fixture():
         initial_state_sha256=h(0),preview_state_sha256=h(1),
         source_packages=[dict(state_sha256=h(i),cpp_sha256=h(4),testbench_sha256=h(5),tcl_sha256=h(6),evidence="E1-source-ready-for-vitis",native_vitis_calls=0) for i in range(3)],
         source_only_novel_walk=dict(steps=2,states=[{"state_sha256":h(1)},{"state_sha256":h(2)}],initial_state_sha256=h(0),native_vitis_calls=0,policy_updates=0),
-        source_only_warm_start=dict(max_source_edits=4,representative_seed=1,native_vitis_calls=0,policy_updates=0,source_pool_preflight_size=2,source_pool_state_sha256=[h(1),h(2)],
+        source_only_warm_start=dict(max_source_edits=4,representative_seed=1,native_vitis_calls=0,policy_updates=0,source_pool_preflight_size=SOURCE_POOL_SIZE,source_pool_seed=source_pool_seed(1,"a"),source_pool_state_sha256=[h(1),h(2)]*4,
             macro_representation_variants=[dict(variant=v,initial_policy_sha256=h(3),greedy_state_sha256=h(0),sampled_state_sha256=h(1),greedy_termination=dict(term),sampled_termination=dict(term),native_vitis_calls=0,policy_updates=0) for v in VARIANTS]))
     return {"status":"SOURCE_PREFLIGHT_PASSED_NOT_NATIVE_QUALIFIED","native_vitis_calls":0,"tasks":[row]},plan
 
@@ -25,7 +25,7 @@ def test_complete_warm_receipt_and_rejection():
     for field in ("source_only_warm_start","source_packages","onnx_sha256"):
         broken=deepcopy(receipt);broken["tasks"][0].pop(field)
         with pytest.raises((KeyError,ValueError)):validate_preflight(broken,plan)
-    for field,value in (("native_vitis_calls",1),("source_pool_state_sha256",["bad","bad"]),("representative_seed",2)):
+    for field,value in (("native_vitis_calls",1),("source_pool_state_sha256",["bad","bad"]),("representative_seed",2),("source_pool_seed",0),("source_pool_preflight_size",2)):
         broken=deepcopy(receipt);broken["tasks"][0]["source_only_warm_start"][field]=value
         with pytest.raises(ValueError):validate_preflight(broken,plan)
 

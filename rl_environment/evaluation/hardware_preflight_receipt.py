@@ -1,5 +1,12 @@
 """Validate prospective source evidence without compiler or native execution."""
 import re
+from hashlib import sha256
+
+SOURCE_POOL_SIZE=8
+
+
+def source_pool_seed(seed,task_id):
+    return int.from_bytes(sha256(f"{seed}:{task_id}:source_pool".encode()).digest()[:8],"big")
 
 VARIANTS=("full","no_message_passing","no_contract_features")
 
@@ -68,7 +75,8 @@ def validate_preflight(preflight,plan):
         if (type(depth) is not int or not 4<=depth<=32 or warm["representative_seed"]!=representative
                 or not _zero(warm["native_vitis_calls"]) or not _zero(warm["policy_updates"])
                 or [v["variant"] for v in variants]!=list(VARIANTS)
-                or warm["source_pool_preflight_size"]!=2 or len(pool)!=2
+                or warm["source_pool_seed"]!=source_pool_seed(representative,row["task_id"])
+                or warm["source_pool_preflight_size"]!=SOURCE_POOL_SIZE or len(pool)!=SOURCE_POOL_SIZE
                 or not set(pool)<=hashes):
             raise ValueError("Invalid warm-source cohort")
         initial={v["initial_policy_sha256"] for v in variants}
