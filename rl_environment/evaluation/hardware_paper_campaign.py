@@ -91,6 +91,11 @@ def check_stage_result(stage,result):
         if "--run-smoke" in argv and result.get("status")!="AUDITED_SMOKE_ACCEPTED":raise ValueError("Original smoke did not audit complete")
         if "--run-phase" in argv and result.get("status")!="AUDITED_PHASE_COMPLETE":raise ValueError("Original phase did not audit complete")
         if "transfer" in parts and "--run-job" in argv and result.get("audit",{}).get("status")!="AUDITED_COMPLETE":raise ValueError("Original transfer job did not audit complete")
+        if "external" in parts and "--run-case" in argv:
+            from .hardware_external_outcomes import validate_external_result,FAILED_ATTEMPT,INCOMPARABLE
+            status=validate_external_result(result,case_id=argv[argv.index("--run-case")+1])
+            if status==FAILED_ATTEMPT:limitations.append("audited_external_process_failed_not_design_infeasibility")
+            if status==INCOMPARABLE:limitations.append("audited_external_observation_incomparable")
     if parts[-1]=="capacity":
         p=result["projection"]
         if p["combined_floor_fits_current_free_storage"] is not True:raise ValueError("Smoke-derived storage capacity insufficient")
@@ -115,8 +120,13 @@ def check_stage_result(stage,result):
         if "family" in parts and result.get("status")!="AUDITED_COMPLETE":raise ValueError("Incomplete family cohort")
         if "frequency" in parts and result.get("both_full_studies_audited") is not True:raise ValueError("Incomplete frequency cohort")
         if "transfer" in parts and result.get("complete_audited_target_cohort") is not True:raise ValueError("Incomplete device transfer cohort")
-        if "external" in parts and result.get("matched_full_budget_comparison_available") is not True:
-            limitations.append("external_full_matched_comparison_unavailable")
+        if "external" in parts:
+            counts=result["external_attempt_coverage"]
+            if counts["all_prepared_attempts_audited"] is not True or counts["audited_prepared_attempts"]!=counts["prepared_slots"]:
+                raise ValueError("Incomplete external prepared attempt cohort")
+            if counts["failed_process_attempts"]:limitations.append("some_external_process_attempts_failed_not_design_infeasibility")
+            if result.get("matched_full_budget_comparison_available") is not True:
+                limitations.append("external_full_matched_comparison_unavailable")
     if ident=="clock_comparison" and result.get("both_full_studies_audited") is not True:
         raise ValueError("Incomplete fixed/search comparison")
     return limitations

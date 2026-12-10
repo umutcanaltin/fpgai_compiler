@@ -31,6 +31,6 @@ def test_physical_negative_results_not_incomplete_evidence():
     assert check_stage_result(s,{"physical":[row]})==["no_strict_qualified_physical_route"]
     with pytest.raises(ValueError):check_stage_result({**s,"id":"search.hybrid_physical.smoke.audit"},{"physical":[row]})
     with pytest.raises(ValueError):check_stage_result(s,{"physical":[{**row,"status":"NOT_AUDITED"}]})
-    assert check_stage_result({"id":"fixed.external.report","mode":"read_only"},{"matched_full_budget_comparison_available":False})
+    assert check_stage_result({"id":"fixed.external.report","mode":"read_only"},{"matched_full_budget_comparison_available":False,"external_attempt_coverage":{"all_prepared_attempts_audited":True,"audited_prepared_attempts":1,"prepared_slots":1,"failed_process_attempts":0}})
     questions=paper_questions(campaign_schedule(fixture()),{"trained_application_models_registered":False})
     assert questions[0]["registration_complete"] and not questions[6]["registration_complete"]

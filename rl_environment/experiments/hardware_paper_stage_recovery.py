@@ -56,7 +56,8 @@ def audit_stage(root,ident):
             raise ValueError("Original transfer evidence incomplete or tool identity differs")
         return {"job":job["id"],"audit":verdict,"native_calls_by_reconciliation":0}
     if "external" in parts and "--run-case" in argv:
-        from .hardware_external import _load,_observations,_sha
+        from .hardware_external import _load,_observations
+        from ..evaluation.hardware_external_outcomes import validate_external_result
         from .hardware_followup import _audited_full
         base,saved,source,_=_load(base)
         case_id=paper._arg(stage,"--run-case")
@@ -64,15 +65,8 @@ def audit_stage(root,ident):
         _,acceptance,_=_audited_full(source)
         case=base/case_id;receipt=paper._json(case/"native.json")
         identity=acceptance["tool_identity"]
-        if (receipt.get("tool")!="vitis_hls" or receipt.get("executable")!=identity["executable"]
-                or receipt.get("tool_version_output")!=identity["version_output"]
-                or receipt.get("stdout_sha256")!=_sha(case/"stdout.log")
-                or receipt.get("stderr_sha256")!=_sha(case/"stderr.log")
-                or receipt.get("prepared_files_sha256")!=row["project_files_sha256"]):
-            raise ValueError("Original external invocation provenance differs")
-        output=_observations(case/"project",case,row,receipt)
-        if output["status"]=="NATIVE_OUTPUT_NOT_AUDITED":
-            raise ValueError("Original external outputs not independently auditable")
+        output=_observations(case/"project",case,row,receipt,identity=identity)
+        validate_external_result(output,case_id=case_id)
         return {**output,"native_calls_by_reconciliation":0}
     raise ValueError("Unsupported original stage audit")
 

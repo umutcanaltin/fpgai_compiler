@@ -28,6 +28,8 @@ from .hardware_report import _csv
 from ..environments.hardware_space import RESOURCE_NAMES
 from ..timing import parse_hls_timing
 from ..evaluation.hardware_external_grid import grid_contract, case_id, budget_rows, QUALIFIED, INFEASIBLE
+from ..evaluation.hardware_external_outcomes import (FAILED_ATTEMPT,validate_external_attempt,
+    validate_external_result,summarize_external_attempts)
 from fpgai_research.experiments.hls4ml_baseline import prepare_baseline
 from fpgai_research.experiments.hls4ml_csim_stage import csim_only_options,safe_project
 from fpgai_research.experiments.hls4ml_csim_numeric import numeric_matrix
@@ -273,16 +275,19 @@ def _load(root):
     return root,saved,source,index
 
 
-def _observations(project,case,row,receipt):
+def _observations(project,case,row,receipt,*,identity):
     result={"task_id":row["task_id"],"case_id":row["case_id"],"slot":row["slot"],"qualified":False,"qualified_latency_ns":None,
             "raw_metrics":None,"numeric_max_absolute_error":None,"timing":None,
             "status":"NATIVE_INVOCATION_NOT_QUALIFIED"}
     _verify_inventory(project,row["project_files_sha256"])
-    if (receipt.get("completed_successfully") is not True or receipt.get("timed_out") is not False or receipt["returncode"]!=0
-        or not _native_tool_identity(receipt,"vitis_hls")
-        or receipt["stdout_sha256"]!=_sha(case/"stdout.log") or receipt["stderr_sha256"]!=_sha(case/"stderr.log")
-        or receipt["prepared_files_sha256"]!=row["project_files_sha256"]):
-        return result
+    if not _native_tool_identity(receipt,"vitis_hls"):
+        raise ValueError("Original external vendor identity missing")
+    outcome=validate_external_attempt(receipt,prepared_hashes=row["project_files_sha256"],
+        stdout_hash=_sha(case/"stdout.log"),stderr_hash=_sha(case/"stderr.log"),identity=identity)
+    if outcome==FAILED_ATTEMPT:
+        return {**result,"status":outcome,"returncode":receipt["returncode"],"timed_out":receipt["timed_out"],
+                "duration_seconds":receipt["duration_seconds"],"design_infeasibility_proven":False}
+
     try:
         if "CSim done with 0 errors" not in (case/"stdout.log").read_text(errors="replace"):
             raise ValueError("Original successful CSim marker missing")
@@ -363,7 +368,9 @@ def run_case(root,ident,authorize):
                  "stdout_sha256":_sha(case/"stdout.log"),"stderr_sha256":_sha(case/"stderr.log"),
                  "original_outputs_sha256":outputs}
         _write_json_new(case/"native.json",receipt)
-    return _observations(project,case,row,receipt)
+    result=_observations(project,case,row,receipt,identity=acceptance["tool_identity"])
+    validate_external_result(result,case_id=ident)
+    return result
 
 
 def report(root,output):
@@ -383,7 +390,8 @@ def report(root,output):
         receipt=_json(case/"native.json")
         if (receipt.get("executable"),receipt.get("tool_version_output"))!=(acceptance["tool_identity"]["executable"],acceptance["tool_identity"]["version_output"]):
             raise ValueError("External vendor identity differs from original study")
-        rows.append(_observations(case/"project",case,row,receipt))
+        rows.append(_observations(case/"project",case,row,receipt,identity=acceptance["tool_identity"]))
+    attempt_coverage=summarize_external_attempts(saved["cases"],rows)
     paired=[]
     reg=saved["registration"]
     calls=len(reg["variants"])
@@ -411,6 +419,7 @@ def report(root,output):
     _csv(output/"external_budget_summary.csv",summaries)
     result={"schema":SCHEMA,"external_plan_sha256":_sha(root/"external.json"),
             "registered_tasks":len(reg["task_ids"]),"registered_slots":len(rows),
+            "external_attempt_coverage":attempt_coverage,
             "qualified_external_slots":sum(r["qualified"] for r in rows),
             "source_full_study_audited":True,"native_calls_by_report":0,
             "reused_external_grid_per_task_not_independent_seeds":True,
