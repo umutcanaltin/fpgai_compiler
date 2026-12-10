@@ -14,6 +14,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from .hardware_warm_recovery import exclusive_job
+from ..evaluation.hardware_paper_io import final_json as _last_json,read_final_json,publish_json_new
 from ..evaluation.hardware_execution_manifest import stage_argv
 from ..evaluation.hardware_paper_campaign import (SCHEMA,campaign_schedule,admit_block,admit_all,remaining_block_maxima,check_stage_result,paper_questions,validate_case_result)
 
@@ -92,15 +93,6 @@ def _artifacts(root,stage):
     else:files=[]
     return {_safe_relative(root,p):_sha(p) for p in files}
 
-
-def _last_json(text):
-    """Runner progress may contain JSON lines before its final JSON object."""
-    decoder=json.JSONDecoder()
-    for line in reversed([i for i in range(len(text)) if text[i]=="{" and (i==0 or text[i-1]=="\n")]):
-        try:obj,end=decoder.raw_decode(text,line)
-        except ValueError:continue
-        if isinstance(obj,dict) and not text[end:].strip():return obj
-    raise ValueError("Original runner did not emit a final JSON object")
 
 
 def _case_ids(stage,attempt):
@@ -184,7 +176,7 @@ def _invoke(dest,command,skipped,ident):
         if command is not None:
             result=subprocess.run([sys.executable,*command],stdout=out,stderr=err,check=False)
             if result.returncode!=0:raise RuntimeError(f"Original stage failed ({result.returncode}): {ident}; preserve logs and evidence")
-    return skipped if skipped is not None else _last_json(_regular_file(dest/"stdout.log").read_text())
+    return skipped if skipped is not None else read_final_json(dest/"stdout.log")
 
 
 def _execute(root,journal,stage):
@@ -202,7 +194,7 @@ def _execute(root,journal,stage):
     receipt={**attempt,"limitations":limitations,"journal_files_sha256":_journal_files(dest),
              "artifacts_sha256":_artifacts(root,stage),"status":"ORIGINAL_RUNNER_COMPLETED",
              "receipt_is_not_independent_scientific_audit":True}
-    _write_json_new(dest/"completed.json",receipt)
+    publish_json_new(dest/"completed.json",receipt,staging_root=root)
     return receipt
 
 
@@ -250,7 +242,7 @@ def _run_block_locked(root,schedule,block,*,hls_max,vivado_max):
             raise ValueError("Comprehensive paper campaign has unprojected native stages")
         print(json.dumps({"paper_capacity_before_full_block":projection},sort_keys=True),file=sys.stderr,flush=True)
     if not journal.exists():
-        journal.mkdir(exist_ok=False);_write_json_new(journal/"plan.json",schedule)
+        journal.mkdir(exist_ok=False);publish_json_new(journal/"plan.json",schedule,staging_root=root)
     for stage in pending:
         if not set(stage["requires"])<=set(complete):raise ValueError("Missing original stage prerequisite")
         complete[stage["id"]]=_execute(root,journal,stage)
@@ -332,7 +324,7 @@ def reconcile_stage(root,ident):
             "journal_files_sha256":_journal_files(dest),"artifacts_sha256":_artifacts(root,stage),
             "status":"ORIGINAL_RUNNER_COMPLETED","zero_call_reconciliation":True,
             "receipt_is_not_independent_scientific_audit":True}
-        _write_json_new(dest/"completed.json",receipt)
+        publish_json_new(dest/"completed.json",receipt,staging_root=root)
         return {"schema":SCHEMA,"status":"STAGE_RECONCILED_WITH_ZERO_NATIVE_CALLS","stage":ident}
 
 
