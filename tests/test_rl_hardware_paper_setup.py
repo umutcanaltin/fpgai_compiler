@@ -49,6 +49,15 @@ def test_setup_prepares_matched_regimes_without_native(tmp_path, monkeypatch):
     status=setup.readiness(tmp_path/"study")
     assert status["status"]=="SOURCE_SETUP_REVALIDATED"
     assert all(not x["smoke_accepted"] for x in status["studies"])
+    assert status["native_inventory_checked"] is True
+    with monkeypatch.context() as no_inventory:
+        no_inventory.setattr(setup,"experiment_status",lambda *_:pytest.fail("Unexpected inventory scan"))
+        no_inventory.setattr(setup,"verify_smoke_acceptance",lambda *_:pytest.fail("Unexpected native replay"))
+        from rl_environment.experiments.hardware_execution_manifest import manifest as source_manifest
+        source=setup.readiness(tmp_path/"study",include_native_inventory=False)
+        assert source["native_inventory_checked"] is False
+        assert all(x["smoke_accepted"] is None for x in source["studies"])
+        assert source_manifest(tmp_path/"study")["source_registration_verified"]
     from rl_environment.experiments.hardware_execution_manifest import manifest
     execution=manifest(tmp_path/"study")
     assert execution["maximum_registered_hls_calls"]==result["protocol_coverage"]["maximum_registered_hls_calls"]

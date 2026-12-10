@@ -18,7 +18,7 @@ def compare_setup(root, output):
     root,output=Path(root).expanduser().absolute(),Path(output).expanduser().absolute()
     if output.exists() or output.is_symlink():
         raise FileExistsError("Clock comparison output is create-only")
-    readiness(root)
+    readiness(root,include_native_inventory=False)
     setup=json.loads(_regular_file(root/"setup.json").read_text())
     if not setup["registered_clock_comparison"]["enabled"]:
         raise ValueError("Both clock protocols must have been registered before native work")

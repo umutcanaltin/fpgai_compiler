@@ -168,8 +168,15 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
     return result
 
 
-def readiness(root):
-    """Revalidate both preregistered plans and receipts; no vendor processes."""
+def readiness(root,*,include_native_inventory=True):
+    """Revalidate registration; optionally replay smoke and inspect native inventory.
+
+    Source-only mode validates the same pinned catalogs, plans, compiler/runtime,
+    preflight receipts, supplemental registrations and budget identities. It
+    does not establish native readiness or authorize a launch. Original native
+    launch/report runners continue to independently audit all prerequisites.
+    """
+    if type(include_native_inventory) is not bool:raise ValueError("Invalid readiness inventory option")
     root = Path(root).expanduser().absolute()
     saved = json.loads(_regular_file(root/"setup.json").read_text())
     if saved.get("schema") != SCHEMA or saved.get("status") != "SOURCE_SETUP_COMPLETE_NATIVE_NOT_QUALIFIED":
@@ -210,8 +217,9 @@ def readiness(root):
             f,_,fplans=load_frequency(folder)
             if any(f[k]!=supplements["frequency"][k] for k in BUDGET_KEYS):
                 raise ValueError("Original frequency budgets changed")
-            supplemental_status["frequency"]={"smoke_status":experiment_status(fplans["smoke"]),
-                "full_status":experiment_status(fplans["full"]),"frequency_contract":f["frequency_contract"]}
+            if include_native_inventory:
+                supplemental_status["frequency"]={"smoke_status":experiment_status(fplans["smoke"]),
+                    "full_status":experiment_status(fplans["full"]),"frequency_contract":f["frequency_contract"]}
         if "device_transfer" in supplements:
             from .hardware_device_transfer import load as load_transfer
             folder=study/"device_transfer"
@@ -220,9 +228,10 @@ def readiness(root):
             transfer,_,_,target_smoke=load_transfer(folder)
             if any(supplements["device_transfer"][k]!=transfer[k] for k in ("target_smoke_calls","target_evaluation_calls")):
                 raise ValueError("Original transfer budgets differ from pinned registration")
-            supplemental_status["device_transfer"]={"target_smoke_status":experiment_status(target_smoke),
-                "registered_evaluation_jobs":len(transfer["jobs"]),
-                "fresh_evaluation_calls":sum(j["plan"]["planned_max_original_vitis_calls"] for j in transfer["jobs"] if not Path(j["root"]).exists())}
+            if include_native_inventory:
+                supplemental_status["device_transfer"]={"target_smoke_status":experiment_status(target_smoke),
+                    "registered_evaluation_jobs":len(transfer["jobs"]),
+                    "fresh_evaluation_calls":sum(j["plan"]["planned_max_original_vitis_calls"] for j in transfer["jobs"] if not Path(j["root"]).exists())}
         if "external_hls4ml" in supplements:
             from .hardware_external import _load as load_external
             folder=study/"external_hls4ml"
@@ -231,10 +240,11 @@ def readiness(root):
             _,external,_,_=load_external(folder)
             if any(supplements["external_hls4ml"][k]!=external[k] for k in ("max_native_calls","prepared_native_calls")):
                 raise ValueError("Original external budgets differ from pinned registration")
-            supplemental_status["external_hls4ml"]={"registered_cases":len(external["cases"]),
-                "source_ready_cases":sum(x["prepared"] for x in external["cases"]),
-                "source_unavailable_cases":sum(not x["prepared"] for x in external["cases"]),
-                "fresh_prepared_cases":sum(x["prepared"] and not (folder/x["case_id"]/".launch").exists() for x in external["cases"])}
+            if include_native_inventory:
+                supplemental_status["external_hls4ml"]={"registered_cases":len(external["cases"]),
+                    "source_ready_cases":sum(x["prepared"] for x in external["cases"]),
+                    "source_unavailable_cases":sum(not x["prepared"] for x in external["cases"]),
+                    "fresh_prepared_cases":sum(x["prepared"] and not (folder/x["case_id"]/".launch").exists() for x in external["cases"])}
         if (reg["smoke_calls"]!=plans["smoke"]["total_native_call_budget"]
             or reg["full_calls"]!=plans["full"]["total_native_call_budget"]
             or reg["full_native_calls_by_split"]!=plans["full"]["native_calls_by_split"]
@@ -247,6 +257,10 @@ def readiness(root):
             or reg["separate_family_transfer_hls_calls"]!=plans["full"]["registered_family_transfer"]["max_native_calls"]
             or reg["separate_family_transfer_smoke_hls_calls"]!=plans["smoke"]["registered_family_transfer"]["max_native_calls"]):
             raise ValueError("Original setup main/follow-up budgets differ from pinned plans")
+        if not include_native_inventory:
+            rows.append({"clock_regime":regime,"source_registration_revalidated":True,
+                         "native_inventory_checked":False,"smoke_accepted":None})
+            continue
         smoke_status=experiment_status(plans["smoke"])
         full_status=experiment_status(plans["full"])
         row={"clock_regime":regime,"smoke_status":smoke_status,"full_status":full_status,
@@ -284,6 +298,7 @@ def readiness(root):
         rows.append(row)
     return {"status":"SOURCE_SETUP_REVALIDATED","native_calls_by_readiness":0,
             "native_launches_authorized":False,"studies":rows,
+            "native_inventory_checked":include_native_inventory,
             "both_regimes_share_test_models_not_independent":True,
             "protocol_coverage":expected_coverage}
 

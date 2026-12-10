@@ -15,7 +15,7 @@ def _json(path):
 
 def manifest(root,*,include_inventory=False):
     root=Path(root).expanduser().absolute()
-    checked=readiness(root)
+    checked=readiness(root,include_native_inventory=include_inventory)
     setup=_json(root/"setup.json")
     if checked["protocol_coverage"]!=setup["protocol_coverage"]:
         raise ValueError("Revalidated setup differs")
