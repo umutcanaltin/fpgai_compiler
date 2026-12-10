@@ -2,6 +2,7 @@
 # Source-only local qualification with a small diagnostic archive, even on failure.
 # No GitHub Actions, tool version probes, native execution or training.
 set -euo pipefail
+umask 077
 if [[ $# -lt 1 || ! -f pyproject.toml || ! -d rl_environment ]]; then
   echo "From repository root: bash scripts/run_hardware_rl_local_qualification.sh FRESH_ROOT [setup flags]" >&2
   exit 2

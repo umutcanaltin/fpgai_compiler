@@ -109,3 +109,5 @@ The same journal and lock as --run-block/--run-all are used. You may switch betw
 
 
 For the first workstation integration gate, use `bash scripts/run_hardware_rl_local_qualification.sh "$ROOT" --frequency` (or all comprehensive setup flags). It records the checked-out revision, environment diagnostics, gate log, available plan summaries and exit status in a private timestamped diagnostic tar.gz in your home directory even if the gate fails. No native case data or model files are collected. Do not start smoke unless source qualification completes. Whole-block launches now check all their required executable paths before allocating any stage; whole-paper launch checks future tools before the first smoke. This is path discovery only, not a licence/version check.
+
+The opt-in example target `examples/hardware_rl_targets/k26.json` uses published AMD DS987 nominal PL capacity and the original eight-unit search limit. It enables the distinct Zynq-7020 to Kria K26 transfer study without guessing a target capacity. Validate actual tool/part availability with the independent target smoke. This is not a board-level capacity reservation or cross-vendor experiment.
