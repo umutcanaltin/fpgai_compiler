@@ -21,7 +21,28 @@ def audit_stage(root,ident):
     argv,_,skipped=paper._resolve(stage)
     if skipped is not None or attempt["argv"]!=argv or attempt["stage_sha256"]!=paper._digest(stage):
         raise ValueError("Original attempted case command differs from registration")
-    parts=ident.split(".");base=Path(paper._arg(stage,"--root"))
+    parts=ident.split(".")
+    if stage["mode"]=="read_only":
+        output=paper._arg(stage,"--report") or paper._arg(stage,"--output")
+        if output:
+            from .hardware_paper_report_replay import replay_report
+            result,_=replay_report(root,stage,invoke=paper._invoke,read_json=paper._json,artifacts=paper._artifacts)
+            paper.check_stage_result(stage,result)
+            return result
+        if not ident.endswith(".prepare"):raise ValueError("Unsupported original read-only stage")
+        saved=paper._json(paper._arg(stage,"--plan-file"));base=Path(paper._arg(stage,"--root"))
+        from .hardware_followup import _verify_inputs
+        if "hybrid_physical" in parts:
+            from .hardware_hybrid_physical import _load
+            base,doc=_load(saved,paper._arg(stage,"--warm-root"),base,paper._arg(stage,"--smoke-warm-root"))
+        elif "followup" in parts:
+            from .hardware_followup import _load
+            base,doc,_,_=_load(saved,base)
+        else:raise ValueError("Unsupported original preparation stage")
+        for row in doc["physical_cases"]:
+            if row["prepared"]:_verify_inputs(base/"physical"/row["id"],row)
+        return doc
+    base=Path(paper._arg(stage,"--root"))
     if stage["mode"]=="case":
         saved=paper._json(paper._arg(stage,"--plan-file"))
         if "hybrid_physical" in parts:

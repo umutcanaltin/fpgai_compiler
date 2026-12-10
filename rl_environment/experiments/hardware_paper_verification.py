@@ -9,7 +9,8 @@ import subprocess
 import sys
 from . import hardware_paper_campaign as paper
 from ..evaluation.hardware_execution_manifest import stage_argv
-from ..evaluation.hardware_paper_verification import compare_reports,verify_summary
+from ..evaluation.hardware_paper_verification import verify_summary
+from .hardware_paper_report_replay import replay_report
 
 
 def verify_completed(root,schedule,journal,complete):
@@ -28,20 +29,19 @@ def verify_completed(root,schedule,journal,complete):
         command=stage_argv(stage)
         receipt=complete[ident]
         original=paper._json(journal/ident/receipt.get("result_path","result.json"))
-        with TemporaryDirectory(dir=root,prefix=".paper-verification-") as tmp:
-            tmp=Path(tmp)
-            if output:
-                destination=tmp/"regenerated"
-                flag="--report" if "--report" in command else "--output"
-                command[command.index(flag)+1]=str(destination)
-            print("Independent paper verification: "+ident,file=sys.stderr,flush=True)
-            result=paper._invoke(tmp,command,None,ident)
-            if paper.check_stage_result(stage,result)!=receipt["limitations"]:
-                raise ValueError("Regenerated result coverage differs: "+ident)
-            verify_summary(original,result,publication=ident.endswith(".publication"))
-            comparison=compare_reports(output,destination) if output else {"compared_tables_and_json":[],"figure_inventory_and_nonempty_checked":[],"figure_bytes_not_compared":True}
-            checks.append({"stage":ident,"status":"ORIGINAL_AUDIT_REGENERATED_AND_MATCHED",**comparison})
-            covered.add(ident)
+        print("Independent paper verification: "+ident,file=sys.stderr,flush=True)
+        if output:
+            result,comparison=replay_report(root,stage,invoke=paper._invoke,read_json=paper._json,
+                artifacts=paper._artifacts,original=original)
+        else:
+            with TemporaryDirectory(dir=root,prefix=".paper-verification-") as tmp:
+                result=paper._invoke(Path(tmp),command,None,ident)
+            verify_summary(original,result)
+            comparison={"compared_tables_and_json":[],"figure_inventory_and_nonempty_checked":[],"figure_bytes_not_compared":True}
+        if paper.check_stage_result(stage,result)!=receipt["limitations"]:
+            raise ValueError("Regenerated result coverage differs: "+ident)
+        checks.append({"stage":ident,"status":"ORIGINAL_AUDIT_REGENERATED_AND_MATCHED",**comparison})
+        covered.add(ident)
     needed={s for q in schedule["research_questions"] for s in q["result_stages"]}
     if not needed<=covered:raise ValueError("Paper verification lacks registered result-stage coverage: "+str(sorted(needed-covered)))
     # Revalidate journal after regeneration, so the final receipt binds the

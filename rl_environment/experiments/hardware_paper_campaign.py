@@ -316,12 +316,11 @@ def reconcile_stage(root,ident):
         elif stage["mode"]=="case" or (stage["mode"]=="phase" and ("--run-job" in argv or "--run-case" in argv)):
             command=["-m","rl_environment.experiments.hardware_paper_stage_recovery","--root",str(root),"--stage-id",ident]
         elif stage["mode"]=="read_only":
-            # Original create-only report/prepare may be retried only when no
-            # original output exists. Never overwrite partial artifacts.
+            # Existing derived outputs are independently audited, never overwritten.
             output=_arg(stage,"--report") or _arg(stage,"--output") or (_arg(stage,"--root") if ident.endswith(".prepare") else None)
             if output and (Path(output).exists() or Path(output).is_symlink()):
-                raise ValueError("Existing original report/prepare output requires explicit investigation")
-            command=stage_argv(stage)
+                command=["-m","rl_environment.experiments.hardware_paper_stage_recovery","--root",str(root),"--stage-id",ident]
+            else:command=stage_argv(stage)
         else:raise ValueError("This stage does not support zero-call journal reconciliation")
         dest=journal/ident;attempt=_json(dest/"attempt.json")
         if attempt!=_registered_attempt(stage)[0] or (dest/"completed.json").exists():
