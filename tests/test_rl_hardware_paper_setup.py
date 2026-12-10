@@ -29,6 +29,38 @@ def fixture_preflight(tasks, **kw):
                 "native_vitis_calls":0,"policy_updates":0,"states":[{"state_sha256":digest(i+1)} for i in range(n)]}} for t in tasks]}
 
 
+def assert_manifest_cli_parses(execution,monkeypatch):
+    """Use actual runner parsers, stopping before any experiment entry point."""
+    import argparse
+    import importlib
+    from rl_environment.evaluation.hardware_execution_manifest import stage_argv
+    class ParsedWithoutExecution(Exception):
+        pass
+    parse=argparse.ArgumentParser.parse_args
+    captured=[]
+    def intercept(parser,args=None,namespace=None):
+        value=parse(parser,args,namespace)
+        captured.append(value)
+        raise ParsedWithoutExecution()
+    with monkeypatch.context() as no_execution:
+        no_execution.setattr(argparse.ArgumentParser,"parse_args",intercept)
+        for stage in execution["stages"]:
+            mode=stage["mode"]
+            if mode=="unavailable":continue
+            budget=stage["max_hls_calls"]+stage["max_vivado_calls"]
+            if mode=="case":
+                ids=stage.get("registered_case_ids") or ["fixture_original_case"]
+                if budget==0:continue
+                command=stage_argv(stage,authorize=1,case=ids[0])
+            elif mode=="phase":command=stage_argv(stage,authorize=budget)
+            else:command=stage_argv(stage)
+            module=importlib.import_module(command[1])
+            before=len(captured)
+            with pytest.raises(ParsedWithoutExecution):
+                module.main(command[2:])
+            assert len(captured)==before+1,stage["id"]
+
+
 def test_setup_prepares_matched_regimes_without_native(tmp_path, monkeypatch):
     monkeypatch.setattr(setup,"_source_revision",lambda:"a"*40)
     monkeypatch.setattr(experiment,"_source_revision",lambda:"a"*40)
@@ -66,6 +98,7 @@ def test_setup_prepares_matched_regimes_without_native(tmp_path, monkeypatch):
     assert plans[1]["registered_family_transfer"]["graphs_per_source_family"]==50
     assert plans[1]["registered_family_transfer"]["max_native_calls"]==4200
     assert not execution["native_launches_authorized"]
+    assert_manifest_cli_parses(execution,monkeypatch)
     from rl_environment.evaluation.hardware_paper_campaign import campaign_schedule,paper_questions
     campaign=campaign_schedule(execution)
     assert sum(b["hls"] for b in campaign["block_maxima"].values())==execution["maximum_registered_hls_calls"]
@@ -103,3 +136,4 @@ def test_frequency_setup_reuses_exact_original_cohort_and_budget(tmp_path,monkey
     assert execution["maximum_registered_hls_calls"]==result["protocol_coverage"]["maximum_registered_hls_calls"]
     assert execution["maximum_registered_vivado_calls"]==result["protocol_coverage"]["separate_max_vivado_calls"]
     assert "search.frequency.report" in {r["id"] for r in execution["stages"]}
+    assert_manifest_cli_parses(execution,monkeypatch)
