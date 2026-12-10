@@ -18,6 +18,7 @@ from .hardware_campaign import (
     campaign_plan, read_tasks, run_campaign, audit_campaign, source_preflight,
     _regular_file, _source_revision, _write_json_new, _read_jsonl,
 )
+from .hardware_warm_recovery import exclusive_job
 from .hardware_regimes import onnx_structure_sha256, onnx_operator_family, onnx_topology_sha256
 from ..agents.hardware_algorithms import BASELINE_METHODS, EXTENDED_BASELINES, NO_CHECKPOINT_METHODS
 from ..evaluation.hardware_statistics import analysis_contract
@@ -406,12 +407,7 @@ def _check_full_launch(acceptance, *, vitis, root, calls):
     return {"free_bytes": available, "smoke_based_minimum_free_bytes": minimum}
 
 
-def execute_job(saved, ident, authorized_calls, *, resume=False, stop_after_episodes=None):
-    tasks = _rebuild(saved)
-    by_id = {j["id"]: j for j in saved["jobs"]}
-    if ident not in by_id:
-        raise ValueError("Unknown preregistered job")
-    job = by_id[ident]
+def _validate_job_admission(saved, job, authorized_calls, *, resume=False, stop_after_episodes=None):
     plan = job["plan"]
     if type(authorized_calls) is not int or authorized_calls < 0:
         raise ValueError("Exact preregistered job-call authorization required")
@@ -425,14 +421,17 @@ def execute_job(saved, ident, authorized_calls, *, resume=False, stop_after_epis
             raise FileExistsError("Original native job already exists; audit or explicitly resume")
     if shutil.which(saved["options"]["vitis"]) is None:
         raise FileNotFoundError("Configured original Vitis executable is unavailable")
-    for dependency in job["requires"]:
-        predecessor = by_id[dependency]
-        audit_job(predecessor, tasks)
-    acceptance = _full_acceptance(saved, tasks)
-    if acceptance is not None:
-        for dependency in job["requires"]:
-            if _case_tool_identity(_read_jsonl(Path(by_id[dependency]["root"]) / "trials.jsonl")) != acceptance["tool_identity"]:
-                raise ValueError("Prerequisite Vitis identity differs from accepted smoke")
+
+def _execute_admitted_job(saved, job, tasks, authorized_calls, *, acceptance, audited,
+                          resume=False, stop_after_episodes=None):
+    """Private, process-local admission context. Never read a cached audit."""
+    _validate_job_admission(saved, job, authorized_calls, resume=resume,
+                            stop_after_episodes=stop_after_episodes)
+    if not set(job["requires"]) <= audited:
+        raise ValueError(f"Prerequisite audit missing for {job['id']}")
+    if saved["options"]["profile"]=="full" and acceptance is None:
+        raise ValueError("Full job requires independently accepted smoke")
+    plan=job["plan"]
     storage = (_check_full_launch(acceptance, vitis=saved["options"]["vitis"],
                                   root=job["root"], calls=authorized_calls)
                if acceptance is not None else None)
@@ -452,8 +451,31 @@ def execute_job(saved, ident, authorized_calls, *, resume=False, stop_after_epis
         trials = _read_jsonl(Path(job["root"]) / "trials.jsonl")
         if _case_tool_identity(trials) != acceptance["tool_identity"]:
             raise ValueError("Original full-study Vitis identity changed relative to smoke")
-    return {"job": ident, "native_summary": result, "independent_audit": audit,
+    return {"job": job["id"], "native_summary": result, "independent_audit": audit,
             "full_launch_storage_check": storage}
+
+
+
+def execute_job(saved, ident, authorized_calls, *, resume=False, stop_after_episodes=None):
+    tasks = _rebuild(saved)
+    by_id = {j["id"]: j for j in saved["jobs"]}
+    if ident not in by_id:
+        raise ValueError("Unknown preregistered job")
+    job=by_id[ident]
+    with exclusive_job(saved["root"],"main_study"):
+        _validate_job_admission(saved,job,authorized_calls,resume=resume,
+                                stop_after_episodes=stop_after_episodes)
+        acceptance=_full_acceptance(saved,tasks)
+        audited=set()
+        for dependency in job["requires"]:
+            predecessor=by_id[dependency]
+            audit_job(predecessor,tasks)
+            if acceptance is not None and _case_tool_identity(
+                    _read_jsonl(Path(predecessor["root"])/"trials.jsonl"))!=acceptance["tool_identity"]:
+                raise ValueError("Prerequisite Vitis identity differs from accepted smoke")
+            audited.add(dependency)
+        return _execute_admitted_job(saved,job,tasks,authorized_calls,acceptance=acceptance,
+                                     audited=audited,resume=resume,stop_after_episodes=stop_after_episodes)
 
 
 def experiment_status(saved):
@@ -529,6 +551,11 @@ def run_phase(saved, phase, authorized_calls):
     implicit retry, phase chaining, test-driven selection or background work.
     """
     tasks = _rebuild(saved)
+    with exclusive_job(saved["root"],"main_study"):
+        return _run_phase_locked(saved,tasks,phase,authorized_calls)
+
+
+def _run_phase_locked(saved,tasks,phase,authorized_calls):
     phases = ("train", "validation", "test")
     if saved["options"]["profile"] != "full" or phase not in phases:
         raise ValueError("Phase execution requires a full plan and explicit phase")
@@ -571,7 +598,8 @@ def run_phase(saved, phase, authorized_calls):
     for job in pending:
         if not set(job["requires"]) <= audited:
             raise ValueError(f"Prerequisite audit missing for {job['id']}")
-        receipt = execute_job(saved, job["id"], job["plan"]["planned_max_original_vitis_calls"])
+        receipt = _execute_admitted_job(saved,job,tasks,job["plan"]["planned_max_original_vitis_calls"],
+                                        acceptance=acceptance,audited=audited)
         if receipt["independent_audit"]["status"] != "AUDITED_COMPLETE":
             raise RuntimeError(f"Phase job {job['id']} did not independently complete")
         launched.append(job["id"])
@@ -579,7 +607,8 @@ def run_phase(saved, phase, authorized_calls):
     return {"status": "AUDITED_PHASE_COMPLETE", "phase": phase,
             "previously_completed_jobs": [j["id"] for j in completed],
             "newly_completed_jobs": launched, "authorized_additional_calls": expected,
-            "other_phases_launched": False, "automatic_resume": False}
+            "other_phases_launched": False, "automatic_resume": False,
+            "smoke_acceptance_reused_within_locked_phase_only": True}
 
 
 def main(argv=None):

@@ -195,17 +195,19 @@ def test_full_phase_exact_budget_and_no_implicit_retry(tmp_path, monkeypatch):
     def job(name, split, requires=()):
         return {"id":name,"root":str(tmp_path/name),"requires":list(requires),
                 "plan":{"split":split,"planned_max_original_vitis_calls":2}}
-    saved = {"options":{"profile":"full"},"source_revision_sha":"a"*40,
+    saved = {"options":{"profile":"full"},"root":str(tmp_path/"study"),"source_revision_sha":"a"*40,
              "jobs":[job("train_a","train"),job("train_b","train"),
                      job("val","validation",("train_a",)),
                      job("test","test",("train_a","train_b","val"))]}
     monkeypatch.setattr(experiment,"_rebuild",lambda _: ())
     monkeypatch.setattr(experiment,"_full_acceptance",lambda *a: {"tool_identity":{"exe":"fixture"}})
     launched=[]
-    def execute(_saved, ident, calls):
-        launched.append((ident,calls))
+    def execute(_saved, job, tasks, calls, *, acceptance, audited):
+        assert acceptance["tool_identity"]=={"exe":"fixture"}
+        assert set(job["requires"])<=audited
+        launched.append((job["id"],calls))
         return {"independent_audit":{"status":"AUDITED_COMPLETE"}}
-    monkeypatch.setattr(experiment,"execute_job",execute)
+    monkeypatch.setattr(experiment,"_execute_admitted_job",execute)
     assert experiment.experiment_status(saved)["fresh_native_calls_by_phase"] == {"train":4,"validation":2,"test":2}
     with pytest.raises(ValueError,match="4 original Vitis calls"):
         experiment.run_phase(saved,"train",3)
@@ -228,12 +230,16 @@ def test_full_phase_reuses_only_independently_audited_completed_jobs(tmp_path, m
         return {"id":name,"root":str(tmp_path/name),"requires":list(deps),
                 "plan":{"split":split,"planned_max_original_vitis_calls":2}}
     a,b,c=job("train","train"),job("val_a","validation",("train",)),job("val_b","validation")
-    saved={"options":{"profile":"full"},"jobs":[a,b,c]}
+    saved={"options":{"profile":"full"},"root":str(tmp_path/"study"),"jobs":[a,b,c]}
     for j in (a,b):
         root=Path(j["root"]);root.mkdir()
         (root/"summary.json").write_text("{}")
     monkeypatch.setattr(experiment,"_rebuild",lambda _: ())
-    monkeypatch.setattr(experiment,"_full_acceptance",lambda *a: {"tool_identity":{"exe":"fixture"}})
+    acceptance_calls=[]
+    def accept(*args):
+        acceptance_calls.append(True)
+        return {"tool_identity":{"exe":"fixture"}}
+    monkeypatch.setattr(experiment,"_full_acceptance",accept)
     monkeypatch.setattr(experiment,"_read_jsonl",lambda *a: [])
     monkeypatch.setattr(experiment,"_case_tool_identity",lambda _: {"exe":"fixture"})
     audited,launched=[],[]
@@ -241,14 +247,17 @@ def test_full_phase_reuses_only_independently_audited_completed_jobs(tmp_path, m
         audited.append(job["id"])
         return {"status":"AUDITED_COMPLETE"}
     monkeypatch.setattr(experiment,"audit_job",audit)
-    def execute(_saved,ident,calls):
-        launched.append((ident,calls))
+    def execute(_saved,job,tasks,calls,*,acceptance,audited):
+        assert audited=={"train","val_a"}
+        launched.append((job["id"],calls))
         return {"independent_audit":{"status":"AUDITED_COMPLETE"}}
-    monkeypatch.setattr(experiment,"execute_job",execute)
+    monkeypatch.setattr(experiment,"_execute_admitted_job",execute)
     out=experiment.run_phase(saved,"validation",2)
     assert audited==["train","val_a"]
     assert launched==[("val_b",2)]
     assert out["previously_completed_jobs"]==["val_a"]
+    assert len(acceptance_calls)==1
+    assert out["smoke_acceptance_reused_within_locked_phase_only"]
 
 
 def test_readonly_campaign_audit_preserves_cpu_rng(monkeypatch):
