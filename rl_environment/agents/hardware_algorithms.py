@@ -16,6 +16,7 @@ import numpy as np
 
 from ..clock_actions import normalize_clock_period_ns
 from .hardware_bottleneck import bottleneck_scores
+from .hardware_ppo_math import clipped_joint_objective
 from ..reward import hardware_objective_period_or_latency
 from .hardware_agent import (
     HardwareActionTape, HardwareGraphTrainer, verify_original_hardware_step,
@@ -182,19 +183,13 @@ class HardwareEpisodicTrainer(HardwareGraphTrainer):
             v.tape.value.detach() for v in experiences
         ])
         advantage = returns - old_values
-        ratio = torch.exp(new_lp - old_lp)
-        clipped_ratio = ratio.clamp(1.-self.ppo_clip, 1.+self.ppo_clip)
-        actor = -torch.min(ratio * advantage,
-                           clipped_ratio * advantage).mean()
+        actor, clip_fraction = clipped_joint_objective(new_lp,old_lp,advantage,self.ppo_clip)
         critic = .5 * (torch.stack(values) - returns).square().mean()
         entropy_loss = -.001 * torch.stack(entropies).mean()
         labels = torch.tensor([float(v.qualified) for v in experiences])
         feasibility = torch.nn.functional.binary_cross_entropy_with_logits(
             torch.stack(feasibility_logits), labels,
             pos_weight=torch.tensor(8.),
-        )
-        clip_fraction = float(
-            ((ratio.detach()-1.).abs() > self.ppo_clip).float().mean()
         )
         return actor, critic, entropy_loss, feasibility, clip_fraction
 
