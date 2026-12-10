@@ -12,6 +12,8 @@ from .hardware_campaign import _read_jsonl, _regular_file, _write_json_new
 from ..evaluation.hardware_compare import paired_summary
 from ..evaluation.hardware_statistics import PRIMARY_CONTRASTS, paired_budget_rows, summarize_budget
 from ..evaluation.hardware_pareto import frontier, compare_frontiers
+from ..evaluation.hardware_anytime import anytime_rows, summarize_anytime
+from ..evaluation.hardware_latency_decomposition import decompose_pair, summarize_decomposition
 from ..evaluation.hardware_search_efficiency import efficiency_rows, summarize_efficiency, TARGET_FACTORS
 
 
@@ -205,6 +207,7 @@ def report(saved, output):
     cohorts = {}
     job_index = {j["id"]: j for j in saved["jobs"]}
     budget_rows = []
+    decomposition = []
     pareto_rows, pareto_pairs = [], []
     fronts = {}
     for ident, run in runs.items():
@@ -241,11 +244,18 @@ def report(saved, output):
                 if len(values) != len(run["episodes"]):
                     raise ValueError("Registered heldout report requires one episode per graph and seed")
                 return values
-            budget_rows.extend(paired_budget_rows(
-                by_task(runs[baseline_id]), by_task(runs[candidate_id]),
-                seed=seed, split=split, baseline_label=_treatment(job_index[baseline_id]),
-                candidate_label=_treatment(job_index[candidate_id]),
-                calls=runs[baseline_id]["metadata"]["original_vitis_calls_per_episode"]))
+            a,b=by_task(runs[baseline_id]),by_task(runs[candidate_id])
+            baseline,candidate=_treatment(job_index[baseline_id]),_treatment(job_index[candidate_id])
+            calls=runs[baseline_id]["metadata"]["original_vitis_calls_per_episode"]
+            budget_rows.extend(paired_budget_rows(a,b,seed=seed,split=split,
+                baseline_label=baseline,candidate_label=candidate,calls=calls))
+            if (baseline,candidate) in PRIMARY_CONTRASTS:
+                for task_id in sorted(a):
+                    application=task_id in saved.get("trained_application_kind_by_task",{})
+                    cohort=split+("_trained_application" if application else "_base")
+                    for budget in sorted({1,calls}):
+                        decomposition.append(decompose_pair(a[task_id],b[task_id],seed=seed,
+                            task_id=task_id,baseline=baseline,candidate=candidate,budget=budget,cohort=cohort))
     # Keep incomplete seed/task rectangles explicit, including primary pairs
     # for which no job has yet completed. No available-case aggregation.
     curves = []
@@ -327,6 +337,37 @@ def report(saved, output):
                 search_summary.append({"baseline":control,"candidate":"ppo","target_factor":factor,
                                        "status":"COMPLETE_MATCHED_COHORT" if stats else "INCOMPLETE_MATCHED_COHORT",
                                        **(stats or {})})
+    # Secondary anytime endpoints retain incomplete contrasts without an available-case mean.
+    anytime, anytime_summary = [], []
+    for split,baseline,candidate in sorted({(r["split"],r["baseline"],r["candidate"]) for r in budget_rows}):
+        calls=max(j["plan"]["original_vitis_calls_per_episode"] for j in saved["jobs"] if j["plan"]["split"]==split)
+        for cohort in ("base","trained_application"):
+            registered=[t.id for t in tasks if t.split==split and
+                (t.id in saved.get("trained_application_kind_by_task",{}))==(cohort=="trained_application")]
+            if not registered:continue
+            values=anytime_rows([r for r in budget_rows if (r["split"],r["baseline"],r["candidate"])==(split,baseline,candidate)
+                and r["task_id"] in registered],calls=calls)
+            anytime.extend({**r,"cohort":cohort} for r in values)
+            stats=summarize_anytime(values,expected_seeds=saved["options"]["seeds"],expected_tasks=registered)
+            anytime_summary.append({"split":split,"baseline":baseline,"candidate":candidate,"cohort":cohort,
+                "status":"COMPLETE_MATCHED_COHORT" if stats is not None else "INCOMPLETE_MATCHED_COHORT",**(stats or {})})
+    decomposition_summary=[]
+    for cohort in sorted({r["cohort"] for r in decomposition}):
+        split,kind=cohort.split("_",1)
+        registered=[t.id for t in tasks if t.split==split and
+            (t.id in saved.get("trained_application_kind_by_task",{}))==(kind=="trained_application")]
+        expected={(seed,t) for seed in saved["options"]["seeds"] for t in registered}
+        for baseline,candidate,budget in sorted({(r["baseline"],r["candidate"],r["budget"]) for r in decomposition if r["cohort"]==cohort}):
+            values=[r for r in decomposition if (r["cohort"],r["baseline"],r["candidate"],r["budget"])==(cohort,baseline,candidate,budget)]
+            actual={(r["seed"],r["task_id"]) for r in values}
+            if len(actual)!=len(values) or not actual<=expected:
+                raise ValueError("Duplicated or unexpected decomposition cell")
+            if actual==expected:
+                decomposition_summary.extend({**r,"status":"COMPLETE_MATCHED_COHORT"} for r in
+                    summarize_decomposition(values,seeds=saved["options"]["seeds"],cohorts={cohort:registered}))
+            else:
+                decomposition_summary.append({"cohort":cohort,"baseline":baseline,"candidate":candidate,"budget":budget,
+                    "status":"INCOMPLETE_MATCHED_COHORT","registered_pairs":len(expected),"available_pairs":len(actual)})
     costs = _cost_rows(saved, runs)
     learning_curve = _learning_curve_rows(saved, runs, tasks)
     summary = {"schema": "fpgai-research/hardware-rl-experiment-report/v1",
@@ -338,6 +379,8 @@ def report(saved, output):
                "registered_analysis": saved.get("registered_analysis"),
                "registered_search_efficiency": saved.get("registered_search_efficiency"),
                "search_efficiency_endpoints": search_summary,
+               "secondary_anytime_endpoints": anytime_summary,
+               "secondary_latency_decomposition": decomposition_summary,
                "primary_test_endpoints": primary_results,
                "matched_budget_summary_rows": len(curves),
                "secondary_topology_and_family_rows": len(topology_rows),
@@ -360,6 +403,10 @@ def report(saved, output):
     _csv(output / "native_costs_by_treatment.csv", costs)
     _csv(output / "search_efficiency_trials.csv", search_rows)
     _csv(output / "search_efficiency_summary.csv", search_summary)
+    _csv(output / "anytime_trials.csv", anytime)
+    _csv(output / "anytime_summary.csv", anytime_summary)
+    _csv(output / "latency_decomposition_trials.csv", decomposition)
+    _csv(output / "latency_decomposition_summary.csv", decomposition_summary)
     _csv(output / "heldout_strata.csv", topology_rows)
     _csv(output / "validation_learning_curve.csv", learning_curve)
     _csv(output / "pareto_frontiers.csv", pareto_rows)

@@ -28,6 +28,23 @@ def inventory(root):
     return result
 
 
+def _strict_json(path):
+    def pairs(items):
+        result={}
+        for key,value in items:
+            if key in result:raise ValueError("Duplicate JSON key: "+key)
+            result[key]=value
+        return result
+    def invalid(value):
+        raise ValueError("Nonfinite JSON constant: "+value)
+    return json.loads(path.read_text(encoding="utf-8"),object_pairs_hook=pairs,parse_constant=invalid)
+
+
+def _same_json(a,b):
+    # Python equality conflates True/1 and False/0; preserve JSON types.
+    return json.dumps(a,sort_keys=True,allow_nan=False)==json.dumps(b,sort_keys=True,allow_nan=False)
+
+
 def normalized_publication_manifest(value,files):
     """Check all manifest hashes, then exclude only nondeterministic figure bytes."""
     hashes=value["files_sha256"]
@@ -46,11 +63,11 @@ def compare_reports(original,regenerated):
             if min(a.stat().st_size,b.stat().st_size)<=0:raise ValueError("Empty publication figure")
             figures.append(name);continue
         if name=="publication_manifest.json":
-            x=normalized_publication_manifest(json.loads(a.read_text()),original)
-            y=normalized_publication_manifest(json.loads(b.read_text()),regenerated)
-            if x!=y:raise ValueError("Regenerated publication manifest differs")
+            x=normalized_publication_manifest(_strict_json(a),original)
+            y=normalized_publication_manifest(_strict_json(b),regenerated)
+            if not _same_json(x,y):raise ValueError("Regenerated publication manifest differs")
         elif a.suffix==".json":
-            if json.loads(a.read_text())!=json.loads(b.read_text()):raise ValueError("Regenerated JSON differs: "+name)
+            if not _same_json(_strict_json(a),_strict_json(b)):raise ValueError("Regenerated JSON differs: "+name)
         elif file_sha(a)!=file_sha(b):raise ValueError("Regenerated CSV differs: "+name)
         compared.append(name)
     if not compared:raise ValueError("No numerical or structured paper data compared")
@@ -64,4 +81,4 @@ def verify_summary(original,regenerated,*,publication=False):
         def clean(value):
             return {**value,"files_sha256":{k:v for k,v in value["files_sha256"].items() if Path(k).suffix not in FIGURES}}
         original,regenerated=clean(original),clean(regenerated)
-    if original!=regenerated:raise ValueError("Regenerated stage result differs")
+    if not _same_json(original,regenerated):raise ValueError("Regenerated stage result differs")

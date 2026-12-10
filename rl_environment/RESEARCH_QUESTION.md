@@ -1,3 +1,8 @@
+## 2026-12-10 — Secondary anytime and evidence integrity
+
+- Equal-native-budget anytime win score and feasible-prefix fraction across complete matched graph/seed cells, first qualification right-censored when absent. Base and trained-application cohorts separate. Main and warm reports export CSVs; main fixed/learned-clock primary contrasts now also include first/final budget latency cycle/period decomposition, with incomplete cohorts explicit. No reward or native budget changes, no native calls or GitHub Actions; full integration remains unverified.
+- Independent structured report replay rejects duplicate/nonfinite JSON and boolean/numeric substitution. No historical original evidence is edited.
+
 ## 2026-12-06 — HW-RL-37 maximum qualified clock-frequency study
 
 - Owner requires agent to find highest feasible clock independently of inference latency. Separate opt-in dense_frequency objective (10 ns reference, reward 10/(10+qualified requested period)-0.005; original independently audited infeasibility -0.05). Legacy latency rewards unchanged. Same source/legal action constraints, all hard gates, 2–32 ns / 0.01 ns native resolution, 500 MHz search ceiling, not global Fmax. Classical adaptive controls optimize the same period objective.

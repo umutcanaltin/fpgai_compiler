@@ -412,6 +412,16 @@ def report(saved,root,output,*,smoke_root=None):
                 expected_seeds=saved["options"]["seeds"],expected_tasks=primary_ids)
             if stats is None:raise ValueError("Incomplete matched warm-start cohort")
             summaries.append({"baseline":baseline,"candidate":candidate,"target_factor":factor,**stats})
+    from ..evaluation.hardware_anytime import anytime_rows,summarize_anytime
+    anytime=[];anytime_summary=[]
+    for cohort,ids,curve_rows in (("base",primary_ids,curves),("trained_application",application_ids,application_curves)):
+        if not ids:continue
+        for baseline,candidate in contrasts:
+            values=anytime_rows([r for r in curve_rows if (r["baseline"],r["candidate"])==(baseline,candidate)],calls=calls)
+            stats=summarize_anytime(values,expected_seeds=seeds,expected_tasks=ids)
+            if stats is None:raise ValueError("Incomplete matched anytime cohort")
+            anytime.extend({**r,"cohort":cohort} for r in values)
+            anytime_summary.append({"cohort":cohort,"baseline":baseline,"candidate":candidate,**stats})
     application_summary=[]
     for task_id in application_ids:
         for baseline,candidate in contrasts:
@@ -442,6 +452,8 @@ def report(saved,root,output,*,smoke_root=None):
     _csv(output/"training_amortization.csv",amortization)
     _csv(output/"source_candidate_pools.csv",pool_rows)
     decomposition_summary=summarize_decomposition(decomposition,seeds=seeds,cohorts={"base":primary_ids,"trained_application":application_ids})
+    _csv(output/"anytime_trials.csv",anytime)
+    _csv(output/"anytime_summary.csv",anytime_summary)
     _csv(output/"latency_decomposition_trials.csv",decomposition)
     _csv(output/"latency_decomposition_summary.csv",decomposition_summary)
     _csv(output/"frozen_qor_predictions.csv",qor_rows)
@@ -461,6 +473,7 @@ def report(saved,root,output,*,smoke_root=None):
             "publication_figures":figures,"architecture_summary_rows":len(architecture_rows),
             "secondary_frozen_qor_diagnostics":qor_summaries,
             "secondary_latency_decomposition":decomposition_summary,
+            "secondary_anytime_endpoints":anytime_summary,
             "macro_training_diagnostic_rows":len(diagnostics),"macro_training_pass_curves":training_curves,
             "primary_base_task_ids":primary_ids,"secondary_application_task_ids":application_ids,
             "secondary_application_endpoints":application_summary,"native_application_classification_accuracy_measured":False,

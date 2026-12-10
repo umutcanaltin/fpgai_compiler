@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from math import isfinite
 import numpy as np
+from .hardware_anytime import anytime_contract
 
 PRIMARY_CONTRASTS = (("random", "ppo"), ("untrained_gnn", "ppo"))
 BOOTSTRAP_SEED = 62031
@@ -26,6 +27,7 @@ def analysis_contract():
         "minimum_tasks_for_interval": MIN_TASKS_FOR_INTERVAL,
         "p_values_or_confirmatory_significance_claims": False,
         "training_and_evaluation_native_costs_separate": True,
+        "secondary_anytime_diagnostics": anytime_contract(),
     }
 
 

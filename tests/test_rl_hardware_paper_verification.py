@@ -36,3 +36,18 @@ def test_missing_or_changed_structured_result_blocks_verification(tmp_path):
     (b/"summary.json").write_text('{"complete":false}')
     with pytest.raises(ValueError):compare_reports(a,b)
     with pytest.raises(ValueError,match="stage result differs"):verify_summary({"qualified":True},{"qualified":False})
+
+
+@pytest.mark.parametrize("bad",['{"complete":1,"latency":4}','{"complete":true,"latency":4,"latency":4}','{"complete":true,"latency":NaN}'])
+def test_typed_and_strict_json_replay(tmp_path,bad):
+    a,b=tmp_path/"a",tmp_path/"b"
+    fixture(a,"figure");fixture(b,"figure")
+    (b/"summary.json").write_text(bad)
+    # Recompute the manifest so the regression exercises semantic comparison.
+    manifest=json.loads((b/"publication_manifest.json").read_text())
+    manifest["files_sha256"]["summary.json"]=file_sha(b/"summary.json")
+    (b/"publication_manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError):compare_reports(a,b)
+
+def test_summary_boolean_is_not_numeric():
+    with pytest.raises(ValueError):verify_summary({"qualified":True},{"qualified":1})
