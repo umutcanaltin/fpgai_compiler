@@ -84,3 +84,34 @@ def test_all_paper_does_not_bypass_capacity_gate(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="Insufficient combined"):paper.run_all(tmp_path,out,hls_max=5,vivado_max=0)
     assert len(calls)==1 and not out.exists()
     assert paper.status(tmp_path)["remaining_block_maxima"]["full"]["hls"]==3
+
+
+def test_rewritten_authorization_rejected_even_with_matching_journal_hashes(tmp_path,monkeypatch):
+    _,calls=setup_fixture(monkeypatch,tmp_path)
+    paper.run_block(tmp_path,"smoke",hls_max=2,vivado_max=0)
+    item=tmp_path/"paper_campaign_journal"/"search.smoke"
+    attempt=json.loads((item/"attempt.json").read_text())
+    receipt=json.loads((item/"completed.json").read_text())
+    attempt["authorized_hls_calls"]=1
+    attempt["argv"][-1]="1"
+    (item/"attempt.json").write_text(json.dumps(attempt))
+    receipt.update(attempt)
+    receipt["journal_files_sha256"]=paper._journal_files(item)
+    (item/"completed.json").write_text(json.dumps(receipt))
+    with pytest.raises(ValueError,match="registered command or budget"):
+        paper.status(tmp_path)
+    assert len(calls)==1
+
+
+def test_reconciliation_checks_original_command_before_any_execution(tmp_path,monkeypatch):
+    _,calls=setup_fixture(monkeypatch,tmp_path)
+    original=paper.subprocess.run
+    monkeypatch.setattr(paper.subprocess,"run",lambda *a,**kw:SimpleNamespace(returncode=2))
+    with pytest.raises(RuntimeError):paper.run_block(tmp_path,"smoke",hls_max=2,vivado_max=0)
+    attempt=tmp_path/"paper_campaign_journal"/"search.smoke"/"attempt.json"
+    changed=json.loads(attempt.read_text());changed["argv"][-1]="1"
+    attempt.write_text(json.dumps(changed))
+    monkeypatch.setattr(paper.subprocess,"run",original)
+    with pytest.raises(ValueError,match="attempt provenance"):
+        paper.reconcile_stage(tmp_path,"search.smoke")
+    assert not calls

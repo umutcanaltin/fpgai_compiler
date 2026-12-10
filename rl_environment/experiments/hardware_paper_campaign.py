@@ -138,6 +138,8 @@ def _journal(root,schedule):
         if result_path!="result.json" and not re.fullmatch(r"recovery_[0-9]{6}/result.json",result_path):
             raise ValueError("Unknown stage result path")
         attempt=_json(item/"attempt.json")
+        if attempt!=_registered_attempt(stage)[0]:
+            raise ValueError("Original stage attempt differs from registered command or budget")
         if any(receipt.get(k)!=v for k,v in attempt.items()):
             raise ValueError("Original stage authorization differs")
         if receipt["journal_files_sha256"]!=_journal_files(item):
@@ -145,12 +147,18 @@ def _journal(root,schedule):
         if receipt["artifacts_sha256"]!=_artifacts(root,stage):
             raise ValueError("Original derived paper artifacts changed")
         result=_json(item/result_path)
+        _,_,skipped=_registered_attempt(stage)
+        if skipped is not None and result!=skipped:
+            raise ValueError("Original skipped-stage result differs from registration")
         if receipt["limitations"]!=_check_result(stage,result,attempt):
             raise ValueError("Original stage coverage classification changed")
         complete[stage["id"]]=receipt
     for ident in complete:
         if not set(by_id[ident]["requires"])<=set(complete):
             raise ValueError("Completed stage lacks original prerequisite receipt")
+    if any(by_id[i]["block"]=="full" for i in complete) and any(
+            s["block"]=="smoke" and s["id"] not in complete for s in schedule["stages"]):
+        raise ValueError("Completed full stage lacks the complete original smoke block")
     return journal,complete,blocked
 
 
@@ -179,13 +187,19 @@ def _invoke(dest,command,skipped,ident):
     return skipped if skipped is not None else read_final_json(dest/"stdout.log")
 
 
-def _execute(root,journal,stage):
+def _registered_attempt(stage):
     command,authorized,skipped=_resolve(stage)
-    dest=journal/stage["id"];dest.mkdir(exist_ok=False)
     attempt={"stage":stage["id"],"stage_sha256":_digest(stage),"argv":command,
              "registered_max_hls_calls":stage["max_hls_calls"],"registered_max_vivado_calls":stage["max_vivado_calls"],
              "authorized_hls_calls":authorized if stage["max_hls_calls"] else 0,
              "authorized_vivado_calls":authorized if stage["max_vivado_calls"] else 0}
+    return attempt,authorized,skipped
+
+
+def _execute(root,journal,stage):
+    attempt,authorized,skipped=_registered_attempt(stage)
+    command=attempt["argv"]
+    dest=journal/stage["id"];dest.mkdir(exist_ok=False)
     _write_json_new(dest/"attempt.json",attempt)
     print(f"Paper stage {stage['id']} (authorized {authorized} native calls); logs: {dest}",file=sys.stderr,flush=True)
     result=_invoke(dest,command,skipped,stage["id"])
@@ -310,7 +324,7 @@ def reconcile_stage(root,ident):
             command=stage_argv(stage)
         else:raise ValueError("This stage does not support zero-call journal reconciliation")
         dest=journal/ident;attempt=_json(dest/"attempt.json")
-        if attempt["stage_sha256"]!=_digest(stage) or (dest/"completed.json").exists():
+        if attempt!=_registered_attempt(stage)[0] or (dest/"completed.json").exists():
             raise ValueError("Original attempt provenance differs or partial completion receipt exists")
         # Every explicit attempt is create-only; earlier failed logs remain.
         index=0
