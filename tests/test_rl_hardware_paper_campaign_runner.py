@@ -15,6 +15,7 @@ def setup_fixture(monkeypatch,tmp_path):
     schedule=campaign_schedule({"stages":stages,"maximum_registered_hls_calls":5,"maximum_registered_vivado_calls":0})
     schedule.update(setup_sha256="fixture",source_revision_sha="fixture",research_questions=[],source_coverage_blockers=[])
     monkeypatch.setattr(paper,"_plan",lambda root:(tmp_path,schedule))
+    monkeypatch.setattr(paper,"_launch_tools",lambda *a:[])
     monkeypatch.setattr(paper,"_capacity",lambda *a:{"known_floor_fits_current_free_storage":True,"complete_capacity_estimate":True})
     (tmp_path/"setup.json").write_text(json.dumps({"comprehensive_requested":True}))
     calls=[]
@@ -156,3 +157,17 @@ def test_launch_tools_resolve_original_plan_without_vendor_call(tmp_path,monkeyp
     by_tool={r["tool"]:r for r in rows}
     assert by_tool["vitis_hls"]["required_by_stages"]==["fixed.smoke","fixed.external.a"]
     assert by_tool["vivado"]["resolved_executable"] is None
+
+
+def test_all_checks_future_tool_paths_before_any_native_work(tmp_path,monkeypatch):
+    _,calls=setup_fixture(monkeypatch,tmp_path)
+    monkeypatch.setattr(paper,"_launch_tools",lambda *a:[{"registered_executable":"missing_tool",
+        "resolved_executable":None,"required_by_stages":["search.train"]}])
+    with pytest.raises(ValueError,match="before original stage allocation"):
+        paper.run_all(tmp_path,tmp_path/"bundle",hls_max=5,vivado_max=0)
+    assert not calls and not (tmp_path/"paper_campaign_journal").exists()
+    paper.run_block(tmp_path,"smoke",hls_max=2,vivado_max=0)
+    assert len(calls)==1
+    with pytest.raises(ValueError,match="before original stage allocation"):
+        paper.run_block(tmp_path,"full",hls_max=3,vivado_max=0)
+    assert len(calls)==1 and paper.status(tmp_path)["blocked_attempted_stages"]==[]

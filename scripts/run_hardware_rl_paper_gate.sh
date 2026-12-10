@@ -25,12 +25,14 @@ python -m rl_environment.experiments.hardware_paper_setup --root "$root" --statu
 manifest_tmp="$(mktemp "$root/.execution_manifest.XXXXXX")"
 trap 'rm -f -- "$manifest_tmp"' EXIT
 python -m rl_environment.experiments.hardware_execution_manifest --root "$root" > "$manifest_tmp"
-mv -- "$manifest_tmp" "$root/execution_manifest.json"
+ln -- "$manifest_tmp" "$root/execution_manifest.json"
+rm -- "$manifest_tmp"
 trap - EXIT
 campaign_tmp="$(mktemp "$root/.paper_campaign.XXXXXX")"
 trap 'rm -f -- "$campaign_tmp"' EXIT
 python -m rl_environment.experiments.hardware_paper_campaign --root "$root" --plan > "$campaign_tmp"
-mv -- "$campaign_tmp" "$root/paper_campaign_plan.json"
+ln -- "$campaign_tmp" "$root/paper_campaign_plan.json"
+rm -- "$campaign_tmp"
 trap - EXIT
 python -m rl_environment.experiments.hardware_paper_campaign --root "$root" --launch-info
 echo "Source-only gate completed. Original native smoke and training remain unauthorized."

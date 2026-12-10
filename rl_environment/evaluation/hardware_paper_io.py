@@ -1,5 +1,6 @@
 """Bounded original-stage result reading and create-only receipt publication."""
 import json
+from math import isfinite
 import os
 from pathlib import Path
 import re
@@ -8,9 +9,26 @@ from tempfile import TemporaryDirectory
 MAX_RESULT_BYTES=128*1024*1024
 
 
+def strict_decoder():
+    """Reject duplicate keys and nonfinite numeric values, including overflow."""
+    def pairs(items):
+        result={}
+        for key,value in items:
+            if key in result:raise ValueError("Duplicate JSON key: "+key)
+            result[key]=value
+        return result
+    def constant(value):
+        raise ValueError("Nonfinite JSON constant: "+value)
+    def number(value):
+        result=float(value)
+        if not isfinite(result):raise ValueError("Nonfinite JSON number")
+        return result
+    return json.JSONDecoder(object_pairs_hook=pairs,parse_constant=constant,parse_float=number)
+
+
 def final_json(text):
     """Accept only a JSON object at line start with no trailing nonspace."""
-    decoder=json.JSONDecoder()
+    decoder=strict_decoder()
     for match in reversed(list(re.finditer(r"(?m)^\{",text))):
         try:obj,end=decoder.raw_decode(text,match.start())
         except ValueError:continue

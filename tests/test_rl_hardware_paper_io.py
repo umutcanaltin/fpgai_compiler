@@ -27,3 +27,12 @@ def test_atomic_receipt_is_create_only(tmp_path):
     assert json.loads(dest.read_text())=={"status":"complete"}
     with pytest.raises(FileExistsError):publish_json_new(dest,{"status":"changed"},staging_root=tmp_path)
     assert json.loads(dest.read_text())=={"status":"complete"}
+
+
+@pytest.mark.parametrize("bad",['{"status":"ok","status":"failed"}','{"latency":NaN}','{"latency":Infinity}','{"latency":1e999}'])
+def test_final_json_refuses_invalid_numeric_and_duplicate_fields(tmp_path,bad):
+    from rl_environment.evaluation.hardware_paper_io import final_json,read_final_json
+    text='{"progress":1}\n'+bad+'\n'
+    path=tmp_path/"stdout.log";path.write_text(text)
+    with pytest.raises(ValueError):final_json(text)
+    with pytest.raises(ValueError):read_final_json(path)

@@ -14,7 +14,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from .hardware_warm_recovery import exclusive_job
-from ..evaluation.hardware_paper_io import final_json as _last_json,read_final_json,publish_json_new
+from ..evaluation.hardware_paper_io import final_json as _last_json,read_final_json,publish_json_new,strict_decoder
 from ..evaluation.hardware_paper_destination import fresh_bundle
 from ..evaluation.hardware_execution_manifest import stage_argv
 from ..evaluation.hardware_paper_campaign import (SCHEMA,campaign_schedule,admit_block,admit_all,admit_next,next_stage,remaining_block_maxima,check_stage_result,paper_questions,validate_case_result)
@@ -33,7 +33,7 @@ def _write_json_new(path,obj):
 
 
 def _json(path):
-    return json.loads(_regular_file(Path(path)).read_text())
+    return strict_decoder().decode(_regular_file(Path(path)).read_text())
 
 
 def _sha(path):
@@ -228,7 +228,7 @@ def _launch_tools(root,schedule,complete):
     Unavailable external slots require no tool. All Vitis paths derive from
     the same original registered plans, including transfer/external sources.
     """
-    required={}
+    required={};plan_cache={}
     for stage in schedule["stages"]:
         if stage["id"] in complete or stage["mode"]=="unavailable":continue
         if stage["max_hls_calls"]:
@@ -239,7 +239,8 @@ def _launch_tools(root,schedule,complete):
                 registration="transfer.json" if "transfer" in parts else "external.json" if "external" in parts else None
                 if registration is None:raise ValueError("Missing original HLS plan for "+stage["id"])
                 plan=_json(base/registration)["source_plan"]
-            executable=_json(Path(plan))["options"]["vitis"]
+            if plan not in plan_cache:plan_cache[plan]=_json(Path(plan))["options"]["vitis"]
+            executable=plan_cache[plan]
             required.setdefault(("vitis_hls",executable),[]).append(stage["id"])
         if stage["max_vivado_calls"]:
             executable=_arg(stage,"--vivado") or "vivado"
@@ -251,6 +252,15 @@ def _launch_tools(root,schedule,complete):
                      "resolved_executable":str(Path(found).resolve()) if found else None,
                      "required_by_stages":ids})
     return rows
+
+
+def _require_launch_tools(root,schedule,complete,stages):
+    ids={s["id"] for s in stages}
+    if not ids:return
+    tools=_launch_tools(root,schedule,complete)
+    missing=[t["registered_executable"] for t in tools
+             if ids.intersection(t["required_by_stages"]) and not t["resolved_executable"]]
+    if missing:raise ValueError("Required executable not found before original stage allocation: "+", ".join(missing))
 
 
 def launch_info(root):
@@ -309,9 +319,7 @@ def run_next(root,ident,*,hls_max,vivado_max):
         if blocked:
             raise ValueError("Interrupted original stage requires explicit investigation; no automatic retry: "+", ".join(blocked))
         stage=admit_next(schedule,complete,ident=ident,hls_max=hls_max,vivado_max=vivado_max)
-        tools=_launch_tools(root,schedule,complete)
-        missing=[t["registered_executable"] for t in tools if ident in t["required_by_stages"] and not t["resolved_executable"]]
-        if missing:raise ValueError("Required executable not found before original stage allocation: "+", ".join(missing))
+        _require_launch_tools(root,schedule,complete,[stage])
         if stage["block"]=="full":_check_remaining_capacity(root,schedule,complete)
         _ensure_journal(root,journal,schedule)
         receipt=_execute(root,journal,stage)
@@ -337,6 +345,7 @@ def _run_block_locked(root,schedule,block,*,hls_max,vivado_max):
     journal,complete,blocked=_journal(root,schedule)
     if blocked:raise ValueError("Interrupted original stage requires explicit investigation; no automatic retry: "+", ".join(blocked))
     pending=admit_block(schedule,block,complete,hls_max=hls_max,vivado_max=vivado_max)
+    _require_launch_tools(root,schedule,complete,pending)
     if block=="full" and pending:_check_remaining_capacity(root,schedule,complete)
     _ensure_journal(root,journal,schedule)
     for stage in pending:
@@ -360,6 +369,7 @@ def run_all(root,output,*,hls_max,vivado_max):
         _,complete,blocked=_journal(root,schedule)
         if blocked:raise ValueError("Interrupted original stage requires explicit investigation; no automatic retry: "+", ".join(blocked))
         maxima=admit_all(schedule,complete,hls_max=hls_max,vivado_max=vivado_max)
+        _require_launch_tools(root,schedule,complete,[s for s in schedule["stages"] if s["id"] not in complete])
         results=[]
         for block in ("smoke","full"):
             # _run_block_locked independently revalidates the original journal
