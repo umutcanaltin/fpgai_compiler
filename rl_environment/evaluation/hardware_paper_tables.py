@@ -35,6 +35,7 @@ def physical_rows(stage,result,prepared):
         values={"stage":stage,"case_id":ident,"task_id":row["task_id"],"method":row["method"],
                 "part":row["part"],"source_prepared":row["prepared"],"status":obs["status"],
                 "strict_internal_route_qualified":strict,
+                "original_hls_cycles":row.get("original_hls_cycles"),
                 "original_hls_requested_clock_ns":row.get("original_hls_requested_clock_ns"),
                 "original_qualified_hls_latency_ns":row.get("original_qualified_hls_latency_ns"),
                 "requested_routed_clock_ns":row.get("clock_ns"),
@@ -44,6 +45,9 @@ def physical_rows(stage,result,prepared):
                 "drc_summary_verified":drc.get("summary_verified"),"drc_violations":drc.get("violations"),
                 "vivado_returncode":obs.get("vivado_returncode"),"vivado_timed_out":obs.get("vivado_timed_out"),
                 "vivado_duration_seconds":obs.get("vivado_duration_seconds"),
+                "vivado_executable":obs.get("vivado_identity",{}).get("executable"),
+                "vivado_version":obs.get("vivado_identity",{}).get("version"),
+                "original_vivado_invocation_sha256":obs.get("original_invocation_sha256"),
                 "board_latency_measured":False,"global_max_frequency_proven":False}
         for resource in ("lut","ff","dsp","bram"):values[resource]=utilization.get(resource)
         for group in ("setup","hold","pulse_width"):

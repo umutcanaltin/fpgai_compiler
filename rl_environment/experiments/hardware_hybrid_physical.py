@@ -116,12 +116,6 @@ def _observations(root,doc):
             rows.append({"id":row["id"],"status":row["status"],"strict_clean_DRC_E4":False});continue
         try:
             obs=_physical_result(root/"physical"/row["id"],row)
-            # HLS schedule cycles at a physically qualified period is only
-            # a derived estimate, never RTL/board-measured inference latency.
-            obs["hls_cycles_times_routed_period_ns"]=row["original_hls_cycles"]*row["clock_ns"] if obs["strict_clean_DRC_E4"] else None
-            if (root/"physical"/row["id"]/"vivado"/"vivado_invocation.json").is_file() and obs["status"] in AUDITED_ATTEMPT_STATUSES:
-                inv=json.loads(_regular_file(root/"physical"/row["id"]/"vivado"/"vivado_invocation.json").read_text())
-                obs["vivado_identity"]={"executable":inv["executable"],"version":inv["tool_version_output"]}
             rows.append(obs)
         except (OSError,ValueError,KeyError,TypeError,RuntimeError) as exc:
             rows.append({"id":row["id"],"status":"NOT_AUDITED","reason":str(exc),"strict_clean_DRC_E4":False})

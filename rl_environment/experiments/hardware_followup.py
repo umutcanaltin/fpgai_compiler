@@ -19,6 +19,7 @@ from .hardware_campaign import _environment, _regular_file, _read_jsonl, _write_
 from ..evaluation.hardware_followup_selection import select_trial, routed_periods, summarize_routed_clock_sweep
 from ..evaluation.hardware_case_batch import authorized_case_ids, assert_fresh_physical
 from ..evaluation.hardware_physical_outcomes import FAILED_ATTEMPT,validate_attempt
+from ..evaluation.hardware_physical_metrics import physical_metrics
 from ..evaluation.hardware_paper_verification import file_sha
 from ..infrastructure.hardware_native import execute_native_case, audit_native_case, planned_case
 from ..environments.hardware_gym import _validated_native_result
@@ -80,7 +81,8 @@ def _selections(saved,tasks,by_id):
             src=Path(selected["native_case"])
             row={**base,"selected_original_case":str(src),"original_state_sha256":selected["native_state_sha256"],
                  "original_qualified_hls_latency_ns":selected["qualified_latency_ns"],
-                 "original_hls_requested_clock_ns":selected["requested_clock_ns"],"step":selected["step"]}
+                 "original_hls_requested_clock_ns":selected["requested_clock_ns"],"step":selected["step"],
+                 "original_hls_cycles":selected["original_audit"]["raw_hls_worst_case_cycles"]}
             periods=routed_periods(selected["requested_clock_ns"]) if frequency else [selected["requested_clock_ns"]]
             try:
                 inv=_attested(src/"vitis_invocation.json","vitis_hls",src/"run_hls.tcl",src/"model.cpp",src/"tb.cpp")
@@ -229,12 +231,8 @@ def _physical_result(dest,row):
     outcome=validate_attempt(inv,sources=sources,logs=logs,reports=reports,inventory=inventory,cwd=str(vd.resolve()))
     if outcome==FAILED_ATTEMPT:
         return {"id":row["id"],"status":FAILED_ATTEMPT,"strict_clean_DRC_E4":False,
-                "original_hls_estimated_latency_ns":row["original_qualified_hls_latency_ns"],
-                "original_hls_requested_clock_ns":row["original_hls_requested_clock_ns"],
-                "requested_clock_ns":row["clock_ns"],"validated_routed_requested_frequency_mhz":None,
-                "vivado_returncode":inv["returncode"],"vivado_timed_out":inv["timed_out"],
-                "vivado_duration_seconds":inv["duration_seconds"],"original_invocation_sha256":_sha(receipt),
-                "design_infeasibility_proven":False,"routed_maximum_frequency_proven":False,"board_inference_measured":False}
+                **physical_metrics(row,inv,strict=False),"original_invocation_sha256":_sha(receipt),
+                "design_infeasibility_proven":False}
     result=parse_vivado_reports(vd)
     if (set(result["raw_report_sha256"])!={"route_status.rpt","timing_summary.rpt","utilization.rpt","drc.rpt"}
         or any(inv["fresh_report_sha256"].get(n)!=d for n,d in result["raw_report_sha256"].items())):
@@ -245,11 +243,8 @@ def _physical_result(dest,row):
     strict=bool(complete and result["routed_nets_complete"] and timing["timing_met"] and strict_timing["internal_timing_met"]
                 and drc["summary_verified"] and drc["clean"] and drc["violations"]==0)
     return {"id":row["id"],"status":"STRICT_CLEAN_DRC_OOC_E4" if strict else "ROUTED_OBSERVATION_NOT_STRICT_E4",
-            "strict_clean_DRC_E4":strict,"original_hls_estimated_latency_ns":row["original_qualified_hls_latency_ns"],
-            "original_hls_requested_clock_ns":row["original_hls_requested_clock_ns"],
-            "requested_clock_ns":row["clock_ns"],
-            "validated_routed_requested_frequency_mhz":1000./row["clock_ns"] if strict else None,
-            "routed_maximum_frequency_proven":False,"physical_report":result,"internal_timing":strict_timing,"board_inference_measured":False}
+            "strict_clean_DRC_E4":strict,**physical_metrics(row,inv,strict=strict),
+            "original_invocation_sha256":_sha(receipt),"physical_report":result,"internal_timing":strict_timing}
 
 
 def run_physical_batch(saved,root,ids,authorize,*,vivado="vivado",timeout=14400):
