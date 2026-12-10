@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 
 from .hardware_warm_recovery import exclusive_job
 from ..evaluation.hardware_paper_io import final_json as _last_json,read_final_json,publish_json_new
+from ..evaluation.hardware_paper_destination import fresh_bundle
 from ..evaluation.hardware_execution_manifest import stage_argv
 from ..evaluation.hardware_paper_campaign import (SCHEMA,campaign_schedule,admit_block,admit_all,remaining_block_maxima,check_stage_result,paper_questions,validate_case_result)
 
@@ -268,18 +269,13 @@ def _run_block_locked(root,schedule,block,*,hls_max,vivado_max):
 
 
 
-def _fresh_bundle(root,output):
-    output=Path(output).expanduser().absolute()
-    if output.exists() or output.is_symlink() or output.resolve().is_relative_to(root.resolve()) and output.parent!=root:
-        raise ValueError("Paper bundle needs fresh external or direct-child output root")
-    return output
 
 
 def run_all(root,output,*,hls_max,vivado_max):
     """One explicit foreground paper run, never bypassing smoke/capacity gates."""
     root,schedule=_plan(root)
     with exclusive_job(root/"paper_campaign_journal","paper_block"):
-        output=_fresh_bundle(root,output)
+        output=fresh_bundle(root,output,schedule)
         _,complete,blocked=_journal(root,schedule)
         if blocked:raise ValueError("Interrupted original stage requires explicit investigation; no automatic retry: "+", ".join(blocked))
         maxima=admit_all(schedule,complete,hls_max=hls_max,vivado_max=vivado_max)
@@ -366,7 +362,7 @@ def _collect(root,output,*,verified=False):
     journal,complete,blocked=_journal(root,schedule)
     if blocked or set(complete)!={s["id"] for s in schedule["stages"]}:
         raise ValueError("All registered stages must finish before paper collection")
-    output=_fresh_bundle(root,output)
+    output=fresh_bundle(root,output,schedule)
     verification=None;accounting=None
     if verified:
         from .hardware_paper_verification import verify_completed
