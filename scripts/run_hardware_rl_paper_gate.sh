@@ -14,7 +14,7 @@ root="$1"; shift
 if [[ -z "$root" || "$root" == "/" || -e "$root" || -L "$root" ]]; then
   echo "Require a fresh private build root." >&2; exit 2
 fi
-python -c 'import numpy, onnx, torch, gymnasium, pytest, matplotlib; print("Paper dependencies available")'
+python -c 'import numpy, onnx, onnxruntime, torch, gymnasium, pytest, matplotlib; print("Paper dependencies available")'
 python -m compileall -q rl_environment tests examples src/fpgai_research
 python -m pytest -q -rs tests/test_rl_hardware*.py tests/test_rl_full_hardware_space.py tests/test_rl_installed_cli_packaging.py
 python -m pytest -q -rs
@@ -32,4 +32,5 @@ trap 'rm -f -- "$campaign_tmp"' EXIT
 python -m rl_environment.experiments.hardware_paper_campaign --root "$root" --plan > "$campaign_tmp"
 mv -- "$campaign_tmp" "$root/paper_campaign_plan.json"
 trap - EXIT
+python -m rl_environment.experiments.hardware_paper_campaign --root "$root" --launch-info
 echo "Source-only gate completed. Original native smoke and training remain unauthorized."

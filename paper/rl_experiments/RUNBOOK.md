@@ -86,3 +86,23 @@ Report qualified and unqualified outcomes, no-feasible-test cases, separate matc
 The prospective `agents/candidates/` specifications are **not** executable DRL agents. Each new policy must implement and test the complete agent protocol, checkpointing, source code registry, scientific diagnostics, and **algorithm-aware independent audit** before launching its own source-immutable smoke. The existing audit includes checks specific to the graph actor-critic diagnostic loss and one update per original call; register no algorithm without adjusting/independently testing those invariants. Do not bypass the auditor by pretending a different algorithm uses the old update rule.
 
 The paper matrix and publication method requirements live in [README](README.md) and [EXPERIMENT_MATRIX](EXPERIMENT_MATRIX.md). Use fresh source-bound output paths; no experimental result belongs in Git unless redacted and approved for release.
+
+
+## Staged workstation execution (2026-12-10)
+
+After clean source qualification and create-only paper setup, inspect the next exact registered stage and tool paths:
+
+```bash
+python -m rl_environment.experiments.hardware_paper_campaign --root "$ROOT" --launch-info
+```
+
+This runs no vendor program, does not verify licences or versions, and does not authorize any native calls. Check source coverage blockers, free space and all remaining tool paths. For comprehensive setup supply both original trained model directories, explicit target contract and --external-hls4ml; --frequency is included. For base setup use --frequency explicitly. No omitted study is silently treated as completed.
+
+Execute exactly ONE stage by copying the reported next_stage.id and its max_hls_calls and max_vivado_calls (including explicit zero):
+
+```bash
+python -m rl_environment.experiments.hardware_paper_campaign --root "$ROOT" \
+  --run-next STAGE_ID --authorize-hls-max HLS_MAX --authorize-vivado-max VIVADO_MAX
+```
+
+The same journal and lock as --run-block/--run-all are used. You may switch between staged and block execution at completed stage boundaries. A full stage still needs the entire smoke block, sufficient remaining combined storage, and original runner audits. Missing tool paths are refused before that stage's journal allocation. An interrupted stage blocks new work; use existing explicit job/episode-boundary recovery and then zero-call --reconcile-stage. Never retry a partial native case. Once all stages have journal receipts, use --collect-verified FRESH_OUTPUT for independent result replay and native accounting. No GitHub Actions.

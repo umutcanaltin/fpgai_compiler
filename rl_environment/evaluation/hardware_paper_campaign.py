@@ -62,6 +62,38 @@ def admit_block(schedule,block,completed,*,hls_max,vivado_max):
     return pending
 
 
+def next_stage(schedule,completed):
+    """Only the first pending registered stage; never skip or reorder work."""
+    stages=schedule["stages"]
+    ids={s["id"] for s in stages}
+    done=set(completed)
+    if len(ids)!=len(stages) or not done<=ids:
+        raise ValueError("Invalid completed stage inventory")
+    # Completed work must be a prefix for the journaled staged runner.
+    pending=[s for s in stages if s["id"] not in done]
+    if pending and any(s["id"] in done for s in stages[stages.index(pending[0]):]):
+        raise ValueError("Journal is not a registered stage prefix")
+    if not pending:return None
+    stage=pending[0]
+    if not set(stage["requires"])<=done:
+        raise ValueError("Next stage lacks registered prerequisites")
+    if stage["block"]=="full" and any(s["block"]=="smoke" and s["id"] not in done for s in stages):
+        raise ValueError("Complete original smoke block first")
+    return stage
+
+
+def admit_next(schedule,completed,*,ident,hls_max,vivado_max):
+    stage=next_stage(schedule,completed)
+    if stage is None:raise ValueError("All registered stages already completed")
+    if ident!=stage["id"]:
+        raise ValueError("Explicit next registered stage required: "+stage["id"])
+    for tool,auth in (("hls",hls_max),("vivado",vivado_max)):
+        expected=stage["max_"+tool+"_calls"]
+        if type(auth) is not int or auth!=expected:
+            raise ValueError(f"Exact next-stage {tool} upper-bound authorization required: {expected}")
+    return stage
+
+
 def validate_case_result(stage,result,ids):
     """Match the exact original admitted case cohort, including negatives."""
     if stage["mode"]!="case":raise ValueError("Expected case stage")

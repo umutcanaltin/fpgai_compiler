@@ -17,7 +17,7 @@ from .hardware_warm_recovery import exclusive_job
 from ..evaluation.hardware_paper_io import final_json as _last_json,read_final_json,publish_json_new
 from ..evaluation.hardware_paper_destination import fresh_bundle
 from ..evaluation.hardware_execution_manifest import stage_argv
-from ..evaluation.hardware_paper_campaign import (SCHEMA,campaign_schedule,admit_block,admit_all,remaining_block_maxima,check_stage_result,paper_questions,validate_case_result)
+from ..evaluation.hardware_paper_campaign import (SCHEMA,campaign_schedule,admit_block,admit_all,admit_next,next_stage,remaining_block_maxima,check_stage_result,paper_questions,validate_case_result)
 
 
 def _regular_file(path):
@@ -221,6 +221,56 @@ def status(root):
         "journal_is_not_independent_scientific_audit":True}
 
 
+def _launch_tools(root,schedule,complete):
+    """Resolve the actual registered executable names without invoking tools.
+
+    A located executable is not a version, licence or native qualification.
+    Unavailable external slots require no tool. All Vitis paths derive from
+    the same original registered plans, including transfer/external sources.
+    """
+    required={}
+    for stage in schedule["stages"]:
+        if stage["id"] in complete or stage["mode"]=="unavailable":continue
+        if stage["max_hls_calls"]:
+            plan=_arg(stage,"--plan-file")
+            if plan is None:
+                base=Path(_arg(stage,"--root"))
+                parts=stage["id"].split(".")
+                registration="transfer.json" if "transfer" in parts else "external.json" if "external" in parts else None
+                if registration is None:raise ValueError("Missing original HLS plan for "+stage["id"])
+                plan=_json(base/registration)["source_plan"]
+            executable=_json(Path(plan))["options"]["vitis"]
+            required.setdefault(("vitis_hls",executable),[]).append(stage["id"])
+        if stage["max_vivado_calls"]:
+            executable=_arg(stage,"--vivado") or "vivado"
+            required.setdefault(("vivado",executable),[]).append(stage["id"])
+    rows=[]
+    for (tool,executable),ids in sorted(required.items()):
+        found=shutil.which(executable)
+        rows.append({"tool":tool,"registered_executable":executable,
+                     "resolved_executable":str(Path(found).resolve()) if found else None,
+                     "required_by_stages":ids})
+    return rows
+
+
+def launch_info(root):
+    root,schedule=_plan(root)
+    _,complete,blocked=_journal(root,schedule)
+    stage=None if blocked else next_stage(schedule,complete)
+    tools=_launch_tools(root,schedule,complete)
+    return {"schema":SCHEMA,"status":"INTERRUPTED_STAGE_REQUIRES_RECONCILIATION" if blocked else
+            "ALL_STAGES_JOURNALED" if stage is None else "NEXT_STAGE_REGISTERED",
+            "source_revision_sha":schedule["source_revision_sha"],
+            "completed_stages":len(complete),"registered_stages":len(schedule["stages"]),
+            "blocked_attempted_stages":blocked,"next_stage":stage,
+            "remaining_block_maxima":remaining_block_maxima(schedule,complete),
+            "tool_paths":tools,"all_remaining_tool_paths_found":all(t["resolved_executable"] for t in tools),
+            "current_free_bytes":shutil.disk_usage(root).free,
+            "source_coverage_blockers":schedule["source_coverage_blockers"],
+            "native_calls_by_launch_info":0,"native_launches_authorized":False,
+            "version_licence_and_native_qualification_checked":False}
+
+
 def _capacity(root,schedule,complete):
     from .hardware_paper_capacity import smoke_measurements
     from ..evaluation.hardware_paper_capacity import project_paper
@@ -236,6 +286,45 @@ def capacity(root):
     return _capacity(root,schedule,complete)
 
 
+def _check_remaining_capacity(root,schedule,complete):
+    projection=_capacity(root,schedule,complete)
+    if not projection["known_floor_fits_current_free_storage"]:
+        raise ValueError("Insufficient combined smoke-derived free disk for remaining paper campaign")
+    if _json(root/"setup.json")["comprehensive_requested"] and not projection["complete_capacity_estimate"]:
+        raise ValueError("Comprehensive paper campaign has unprojected native stages")
+    print(json.dumps({"paper_capacity_before_full_work":projection},sort_keys=True),file=sys.stderr,flush=True)
+
+
+def _ensure_journal(root,journal,schedule):
+    if not journal.exists():
+        journal.mkdir(exist_ok=False)
+        publish_json_new(journal/"plan.json",schedule,staging_root=root)
+
+
+def run_next(root,ident,*,hls_max,vivado_max):
+    """One exact registered stage, same immutable journal and full smoke gate."""
+    root,schedule=_plan(root)
+    with exclusive_job(root/"paper_campaign_journal","paper_block"):
+        journal,complete,blocked=_journal(root,schedule)
+        if blocked:
+            raise ValueError("Interrupted original stage requires explicit investigation; no automatic retry: "+", ".join(blocked))
+        stage=admit_next(schedule,complete,ident=ident,hls_max=hls_max,vivado_max=vivado_max)
+        tools=_launch_tools(root,schedule,complete)
+        missing=[t["registered_executable"] for t in tools if ident in t["required_by_stages"] and not t["resolved_executable"]]
+        if missing:raise ValueError("Required executable not found before original stage allocation: "+", ".join(missing))
+        if stage["block"]=="full":_check_remaining_capacity(root,schedule,complete)
+        _ensure_journal(root,journal,schedule)
+        receipt=_execute(root,journal,stage)
+        complete[ident]=receipt
+        upcoming=next_stage(schedule,complete)
+        return {"schema":SCHEMA,"status":"ONE_REGISTERED_STAGE_COMPLETED","stage":ident,
+                "authorized_hls_calls":receipt["authorized_hls_calls"],
+                "authorized_vivado_calls":receipt["authorized_vivado_calls"],
+                "next_stage":upcoming,"remaining_block_maxima":remaining_block_maxima(schedule,complete),
+                "other_stages_launched":False,"no_automatic_retry":True,
+                "journal_is_not_independent_scientific_audit":True}
+
+
 def run_block(root,block,*,hls_max,vivado_max):
     root,schedule=_plan(root)
     # A single foreground block owner; direct underlying commands retain
@@ -248,16 +337,8 @@ def _run_block_locked(root,schedule,block,*,hls_max,vivado_max):
     journal,complete,blocked=_journal(root,schedule)
     if blocked:raise ValueError("Interrupted original stage requires explicit investigation; no automatic retry: "+", ".join(blocked))
     pending=admit_block(schedule,block,complete,hls_max=hls_max,vivado_max=vivado_max)
-    if block=="full" and pending:
-        projection=_capacity(root,schedule,complete)
-        if not projection["known_floor_fits_current_free_storage"]:
-            raise ValueError("Insufficient combined smoke-derived free disk for remaining paper campaign")
-        setup=_json(root/"setup.json")
-        if setup["comprehensive_requested"] and not projection["complete_capacity_estimate"]:
-            raise ValueError("Comprehensive paper campaign has unprojected native stages")
-        print(json.dumps({"paper_capacity_before_full_block":projection},sort_keys=True),file=sys.stderr,flush=True)
-    if not journal.exists():
-        journal.mkdir(exist_ok=False);publish_json_new(journal/"plan.json",schedule,staging_root=root)
+    if block=="full" and pending:_check_remaining_capacity(root,schedule,complete)
+    _ensure_journal(root,journal,schedule)
     for stage in pending:
         if not set(stage["requires"])<=set(complete):raise ValueError("Missing original stage prerequisite")
         complete[stage["id"]]=_execute(root,journal,stage)
@@ -436,17 +517,19 @@ def _collect(root,output,*,verified=False):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--root",required=True)
     modes=p.add_mutually_exclusive_group(required=True);modes.add_argument("--plan",action="store_true");modes.add_argument("--status",action="store_true")
-    modes.add_argument("--run-block",choices=("smoke","full"));modes.add_argument("--run-all",metavar="FRESH_VERIFIED_BUNDLE");modes.add_argument("--collect");modes.add_argument("--collect-verified");modes.add_argument("--verify-results",action="store_true");modes.add_argument("--reconcile-stage");modes.add_argument("--capacity",action="store_true")
+    modes.add_argument("--launch-info",action="store_true");modes.add_argument("--run-next",metavar="STAGE_ID");modes.add_argument("--run-block",choices=("smoke","full"));modes.add_argument("--run-all",metavar="FRESH_VERIFIED_BUNDLE");modes.add_argument("--collect");modes.add_argument("--collect-verified");modes.add_argument("--verify-results",action="store_true");modes.add_argument("--reconcile-stage");modes.add_argument("--capacity",action="store_true")
     p.add_argument("--authorize-hls-max",type=int);p.add_argument("--authorize-vivado-max",type=int)
     a=p.parse_args(argv)
     try:
         if a.run_all:
             result=run_all(a.root,a.run_all,hls_max=a.authorize_hls_max,vivado_max=a.authorize_vivado_max)
+        elif a.run_next:
+            result=run_next(a.root,a.run_next,hls_max=a.authorize_hls_max,vivado_max=a.authorize_vivado_max)
         elif a.run_block:
             result=run_block(a.root,a.run_block,hls_max=a.authorize_hls_max,vivado_max=a.authorize_vivado_max)
         else:
             if a.authorize_hls_max is not None or a.authorize_vivado_max is not None:raise ValueError("Plan/status/collection authorize zero native calls")
-            result=_plan(a.root)[1] if a.plan else status(a.root) if a.status else reconcile_stage(a.root,a.reconcile_stage) if a.reconcile_stage else capacity(a.root) if a.capacity else verify_results(a.root) if a.verify_results else collect(a.root,a.collect_verified or a.collect,verified=bool(a.collect_verified))
+            result=_plan(a.root)[1] if a.plan else status(a.root) if a.status else launch_info(a.root) if a.launch_info else reconcile_stage(a.root,a.reconcile_stage) if a.reconcile_stage else capacity(a.root) if a.capacity else verify_results(a.root) if a.verify_results else collect(a.root,a.collect_verified or a.collect,verified=bool(a.collect_verified))
         print(json.dumps(result,sort_keys=True,indent=2,allow_nan=False));return 0
     except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
         print(f"Paper campaign stopped: {exc}",file=sys.stderr);return 2

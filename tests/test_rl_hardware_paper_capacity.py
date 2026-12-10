@@ -36,3 +36,20 @@ def test_missing_smoke_measurement_and_remaining_budget():
     with pytest.raises(ValueError):project_paper(doc,done[:-1],m,free_bytes=0)
     m["fixed.smoke"]=[(100,float("nan"))]
     with pytest.raises(ValueError):project_paper(doc,done,m,free_bytes=0)
+
+
+def test_physical_proxy_prefers_same_regime_and_labels_cross_regime():
+    doc,done,m=fixture()
+    fixed=dict(id="fixed.hybrid_physical.smoke.route",block="smoke",max_hls_calls=0,max_vivado_calls=1,mode="case")
+    full=dict(id="fixed.hybrid_physical.full.route",block="full",max_hls_calls=0,max_vivado_calls=2,mode="case")
+    doc["stages"].extend([fixed,full]);done.append(fixed["id"])
+    m[fixed["id"]]=[(50,2)]
+    out=project_paper(doc,done,m,free_bytes=10**12)
+    rows={r["stage"]:r for r in out["stage_estimates"]}
+    assert rows[full["id"]]["smoke_stage"]==fixed["id"]
+    assert not rows[full["id"]]["proxy_not_same_study"]
+    assert rows["fixed.followup.physical"]["proxy_not_same_study"]
+    m.pop(fixed["id"])
+    out=project_paper(doc,done,m,free_bytes=10**12)
+    rows={r["stage"]:r for r in out["stage_estimates"]}
+    assert rows[full["id"]]["proxy_not_same_study"]

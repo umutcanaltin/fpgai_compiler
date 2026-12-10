@@ -115,3 +115,44 @@ def test_reconciliation_checks_original_command_before_any_execution(tmp_path,mo
     with pytest.raises(ValueError,match="attempt provenance"):
         paper.reconcile_stage(tmp_path,"search.smoke")
     assert not calls
+
+
+def test_next_is_journaled_and_interoperable_with_block(tmp_path,monkeypatch):
+    _,calls=setup_fixture(monkeypatch,tmp_path)
+    monkeypatch.setattr(paper,"_launch_tools",lambda *a:[])
+    assert paper.launch_info(tmp_path)["next_stage"]["id"]=="search.smoke"
+    with pytest.raises(ValueError):paper.run_next(tmp_path,"search.train",hls_max=3,vivado_max=0)
+    assert not calls and not (tmp_path/"paper_campaign_journal").exists()
+    first=paper.run_next(tmp_path,"search.smoke",hls_max=2,vivado_max=0)
+    assert first["next_stage"]["id"]=="search.train" and len(calls)==1
+    monkeypatch.setattr(paper,"_capacity",lambda *a:{"known_floor_fits_current_free_storage":False})
+    with pytest.raises(ValueError,match="Insufficient combined"):paper.run_next(tmp_path,"search.train",hls_max=3,vivado_max=0)
+    assert len(calls)==1 and paper.launch_info(tmp_path)["next_stage"]["id"]=="search.train"
+    monkeypatch.setattr(paper,"_capacity",lambda *a:{"known_floor_fits_current_free_storage":True,"complete_capacity_estimate":True})
+    paper.run_block(tmp_path,"full",hls_max=3,vivado_max=0)
+    assert len(calls)==2 and paper.launch_info(tmp_path)["status"]=="ALL_STAGES_JOURNALED"
+
+
+def test_missing_tool_blocks_before_original_journal_allocation(tmp_path,monkeypatch):
+    _,calls=setup_fixture(monkeypatch,tmp_path)
+    monkeypatch.setattr(paper,"_launch_tools",lambda *a:[{"registered_executable":"missing_vitis",
+        "resolved_executable":None,"required_by_stages":["search.smoke"]}])
+    with pytest.raises(ValueError,match="before original stage allocation"):
+        paper.run_next(tmp_path,"search.smoke",hls_max=2,vivado_max=0)
+    assert not calls and not (tmp_path/"paper_campaign_journal").exists()
+
+
+def test_launch_tools_resolve_original_plan_without_vendor_call(tmp_path,monkeypatch):
+    plan=tmp_path/"plan.json";plan.write_text(json.dumps({"options":{"vitis":"my_vitis"}}))
+    base=tmp_path/"external";base.mkdir()
+    (base/"external.json").write_text(json.dumps({"source_plan":str(plan)}))
+    schedule={"stages":[
+        {"id":"fixed.smoke","mode":"phase","max_hls_calls":2,"max_vivado_calls":0,"argv":["--plan-file",str(plan)]},
+        {"id":"fixed.external.a","mode":"phase","max_hls_calls":1,"max_vivado_calls":0,"argv":["--root",str(base)]},
+        {"id":"fixed.external.b","mode":"unavailable","max_hls_calls":1,"max_vivado_calls":0,"argv":None},
+        {"id":"fixed.followup.physical","mode":"case","max_hls_calls":0,"max_vivado_calls":2,"argv":[]}]}
+    monkeypatch.setattr(paper.shutil,"which",lambda name: "/tools/"+name if name=="my_vitis" else None)
+    rows=paper._launch_tools(tmp_path,schedule,{})
+    by_tool={r["tool"]:r for r in rows}
+    assert by_tool["vitis_hls"]["required_by_stages"]==["fixed.smoke","fixed.external.a"]
+    assert by_tool["vivado"]["resolved_executable"] is None

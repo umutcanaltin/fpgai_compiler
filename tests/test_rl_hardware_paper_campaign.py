@@ -34,3 +34,15 @@ def test_physical_negative_results_not_incomplete_evidence():
     assert check_stage_result({"id":"fixed.external.report","mode":"read_only"},{"matched_full_budget_comparison_available":False,"external_attempt_coverage":{"all_prepared_attempts_audited":True,"audited_prepared_attempts":1,"prepared_slots":1,"failed_process_attempts":0}})
     questions=paper_questions(campaign_schedule(fixture()),{"trained_application_models_registered":False})
     assert questions[0]["registration_complete"] and not questions[6]["registration_complete"]
+
+
+def test_next_stage_requires_exact_id_budget_and_prefix():
+    from rl_environment.evaluation.hardware_paper_campaign import next_stage,admit_next
+    doc=campaign_schedule(fixture())
+    assert next_stage(doc,[])["id"]=="fixed.smoke"
+    assert admit_next(doc,[],ident="fixed.smoke",hls_max=5,vivado_max=0)["id"]=="fixed.smoke"
+    for ident,h,v in (("fixed.train",100,0),("fixed.smoke",True,0),("fixed.smoke",5,False),("fixed.smoke",4,0)):
+        with pytest.raises(ValueError):admit_next(doc,[],ident=ident,hls_max=h,vivado_max=v)
+    with pytest.raises(ValueError,match="prefix"):next_stage(doc,["search.smoke"])
+    done=[s["id"] for s in doc["stages"]]
+    assert next_stage(doc,done) is None

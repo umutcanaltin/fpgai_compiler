@@ -28,6 +28,14 @@ def project_paper(schedule,completed,measurements,*,free_bytes):
             unavailable.append({"stage":ident,"registered_hls_calls":h,"registered_vivado_calls":v})
             continue
         source,proxy=smoke_proxy(s)
+        # Prefer the same regime's actual physical smoke when registered.
+        # Fixed-only runs may have no search smoke; never invent a projection.
+        if v:
+            own=ident.split(".")[0]+".hybrid_physical.smoke.route"
+            if own in smoke and measurements.get(own):
+                source,proxy=own,"hybrid_physical" not in ident.split(".")
+            elif source in smoke and measurements.get(source):
+                proxy=proxy or source.split(".")[0]!=ident.split(".")[0]
         if source not in smoke or source not in measurements or not measurements[source]:
             missing.append({"stage":ident,"smoke_stage":source,"hls_calls":h,"vivado_calls":v})
             continue
