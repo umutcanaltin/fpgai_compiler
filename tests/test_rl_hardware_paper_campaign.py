@@ -46,3 +46,15 @@ def test_next_stage_requires_exact_id_budget_and_prefix():
     with pytest.raises(ValueError,match="prefix"):next_stage(doc,["search.smoke"])
     done=[s["id"] for s in doc["stages"]]
     assert next_stage(doc,done) is None
+
+
+def test_physical_failed_attempt_is_not_external_failure_or_qualified_route():
+    from rl_environment.evaluation.hardware_physical_outcomes import FAILED_ATTEMPT
+    from rl_environment.evaluation.hardware_external_outcomes import FAILED_ATTEMPT as EXTERNAL_FAILED
+    stage={"id":"search.followup.audit","mode":"read_only"}
+    row={"status":FAILED_ATTEMPT,"strict_clean_DRC_E4":False}
+    assert check_stage_result(stage,{"physical":[row]})==[
+        "some_audited_vivado_attempts_failed_no_E4_not_design_infeasibility",
+        "no_strict_qualified_physical_route"]
+    with pytest.raises(ValueError,match="incomplete or unaudited"):
+        check_stage_result(stage,{"physical":[{**row,"status":EXTERNAL_FAILED}]})

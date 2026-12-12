@@ -356,10 +356,18 @@ def _validate_frozen_checkpoint(manifest, *, plan, schedule, source_rev):
     if (plan["clock_regime"] == "search"
             and manifest.get("clock_regime", "search") != "search"):
         raise ValueError("Cannot run clock search using a policy trained without the Beta clock head")
-    if (plan["reward_mode"] == "dense_frequency" or manifest.get("reward_mode") == "dense_frequency") and (
-            manifest.get("reward_mode") != plan["reward_mode"]
-            or manifest.get("reward_reference_ns") != plan["reward_reference_ns"]):
-        raise ValueError("Frequency evaluation requires matched original objective checkpoint")
+    # Legacy latency plans used best_improvement without explicit objective
+    # metadata. Frequency studies never inherit those defaults as evidence.
+    plan_mode = plan.get("reward_mode", "best_improvement")
+    checkpoint_mode = manifest.get("reward_mode", "best_improvement")
+    if "dense_frequency" in (plan_mode, checkpoint_mode):
+        reference = plan.get("reward_reference_ns")
+        if (plan_mode != checkpoint_mode
+                or type(reference) not in (int, float)
+                or not isfinite(reference) or reference <= 0
+                or type(manifest.get("reward_reference_ns")) not in (int, float)
+                or manifest["reward_reference_ns"] != reference):
+            raise ValueError("Frequency evaluation requires matched original objective checkpoint")
 
 
 def _load_task(task: HardwareTask):

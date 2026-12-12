@@ -397,3 +397,30 @@ def test_hw18_campaign_refuses_nonboolean_flags(tmp_path):
             evaluation="false", checkpoint=None, hidden=64,
             ppo_epochs=3, ppo_clip=.2,
         )
+
+
+def test_frequency_checkpoint_requires_explicit_matching_objective(tmp_path, monkeypatch):
+    from dataclasses import replace
+    original = campaign.read_tasks(_manifest(tmp_path))[0]
+    heldout = replace(original, id="distinct", split="test", onnx_sha256="b"*64)
+    monkeypatch.setattr(campaign, "onnx_structure_sha256", lambda path: "d"*64)
+    manifest = {"campaign_source_sha":"a"*40, "algorithm":"ppo",
+                "trained_on_original_vitis_hls":True, "online_updates":1,
+                "task_manifest_provenance":[original.metadata()],
+                "training_graph_sha256_by_task":{original.id:"c"*64},
+                "clock_regime":"search"}
+    plan = {"method":"ppo", "split":"test", "clock_regime":"search",
+            "reward_mode":"dense_frequency", "reward_reference_ns":10000.}
+    def check(m, p=plan):
+        return campaign._validate_frozen_checkpoint(m, plan=p, schedule=(heldout,), source_rev="a"*40)
+    valid = {**manifest, "reward_mode":"dense_frequency", "reward_reference_ns":10000.}
+    check(valid)
+    for bad in (manifest, {**valid,"reward_reference_ns":None},
+                {**valid,"reward_reference_ns":5000.}, {**valid,"reward_reference_ns":True}):
+        with pytest.raises(ValueError,match="matched original objective"):
+            check(bad)
+    for bad_plan in ({k:v for k,v in plan.items() if k!="reward_reference_ns"},
+                     {**plan,"reward_reference_ns":float("inf")},
+                     {**plan,"reward_mode":"dense_latency"}):
+        with pytest.raises(ValueError,match="matched original objective"):
+            check(valid,bad_plan)

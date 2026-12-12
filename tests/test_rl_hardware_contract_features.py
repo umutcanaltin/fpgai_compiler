@@ -62,3 +62,31 @@ def test_masked_policy_invariant_to_contract_columns():
     obs["nodes"][1,13] = 0
     _, changed = policy._graph(obs)
     assert not torch.equal(after,changed)
+
+
+def test_contract_ablation_masks_all_rows_without_mutating_observation():
+    pytest.importorskip("gymnasium")
+    torch = pytest.importorskip("torch")
+    import numpy as np
+    from rl_environment.agents.hardware_agent import SharedHardwareGraphPolicy
+    from rl_environment.environments.hardware_gym import MAX_NODES,NODE_FEATURES,MAX_EDGES
+    torch.manual_seed(11)
+    policy=SharedHardwareGraphPolicy(hidden=16,use_contract_features=False)
+    obs={"nodes":np.zeros((MAX_NODES,NODE_FEATURES),np.float32),
+         "node_mask":np.zeros(MAX_NODES,np.int8),
+         "edge_index":np.zeros((MAX_EDGES,2),np.int32),
+         "edge_mask":np.zeros(MAX_EDGES,np.int8)}
+    obs["node_mask"][:5]=1
+    obs["nodes"][:3,0]=1
+    obs["nodes"][3:5,1]=1
+    obs["nodes"][3:5,13]=1
+    _,before=policy._graph(obs)
+    obs["nodes"][:3,13:20]=.4
+    obs["nodes"][3:5,36:40]=.8
+    original=obs["nodes"].copy()
+    _,after=policy._graph(obs)
+    assert torch.equal(before,after)
+    assert np.array_equal(obs["nodes"],original)
+    obs["nodes"][4,13]=0
+    _,changed=policy._graph(obs)
+    assert not torch.equal(after,changed)

@@ -31,6 +31,7 @@ except (ImportError, OSError) as exc:
     torch, nn, Beta, Categorical = None, None, None, None
 
 from ..clock_actions import CLOCK_MAX_NS, CLOCK_MIN_NS, normalize_clock_period_ns
+from ..environments.hardware_contract_features import TENSOR_CONTRACT_COLUMNS, OPERATOR_CONTRACT_COLUMNS
 from ..environments.hardware_gym import (
     ACTION_FEATURES, GLOBAL_FEATURES, HISTORY_FEATURES, MAX_ACTIONS,
     MAX_HISTORY, MAX_NODES, NODE_FEATURES,

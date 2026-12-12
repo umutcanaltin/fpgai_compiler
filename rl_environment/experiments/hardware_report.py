@@ -320,7 +320,7 @@ def report(saved, output):
     # Search efficiency is evaluated against each registered classical control
     # at its own final-budget reference, with no target access by the policy.
     search_rows, search_summary = [], []
-    if saved["options"]["profile"] == "full":
+    if saved.get("options", {}).get("profile") == "full":
         registered = saved["registered_analysis"]["primary_test_task_ids"]
         seeds = saved["options"]["seeds"]
         calls = max(j["plan"]["original_vitis_calls_per_episode"] for j in saved["jobs"] if j["plan"]["split"] == "test")

@@ -1,6 +1,6 @@
 """Paper-wide scheduling and coverage contracts; no native execution."""
 
-from .hardware_physical_outcomes import AUDITED_ATTEMPT_STATUSES,FAILED_ATTEMPT
+from .hardware_physical_outcomes import AUDITED_ATTEMPT_STATUSES, FAILED_ATTEMPT as PHYSICAL_FAILED_ATTEMPT
 
 SCHEMA="fpgai-research/rl-paper-campaign/v1"
 
@@ -124,9 +124,9 @@ def check_stage_result(stage,result):
         if "--run-phase" in argv and result.get("status")!="AUDITED_PHASE_COMPLETE":raise ValueError("Original phase did not audit complete")
         if "transfer" in parts and "--run-job" in argv and result.get("audit",{}).get("status")!="AUDITED_COMPLETE":raise ValueError("Original transfer job did not audit complete")
         if "external" in parts and "--run-case" in argv:
-            from .hardware_external_outcomes import validate_external_result,FAILED_ATTEMPT,INCOMPARABLE
+            from .hardware_external_outcomes import validate_external_result, FAILED_ATTEMPT as EXTERNAL_FAILED_ATTEMPT, INCOMPARABLE
             status=validate_external_result(result,case_id=argv[argv.index("--run-case")+1])
-            if status==FAILED_ATTEMPT:limitations.append("audited_external_process_failed_not_design_infeasibility")
+            if status==EXTERNAL_FAILED_ATTEMPT:limitations.append("audited_external_process_failed_not_design_infeasibility")
             if status==INCOMPARABLE:limitations.append("audited_external_observation_incomparable")
     if parts[-1]=="capacity":
         p=result["projection"]
@@ -138,7 +138,7 @@ def check_stage_result(stage,result):
         if any(r["status"] not in accepted|unavailable for r in physical):
             raise ValueError("Prepared physical cohort incomplete or unaudited")
         if any(r["status"] not in accepted for r in physical):limitations.append("some_registered_physical_selections_unavailable")
-        if any(r["status"]==FAILED_ATTEMPT for r in physical):limitations.append("some_audited_vivado_attempts_failed_no_E4_not_design_infeasibility")
+        if any(r["status"]==PHYSICAL_FAILED_ATTEMPT for r in physical):limitations.append("some_audited_vivado_attempts_failed_no_E4_not_design_infeasibility")
         if "smoke" in parts and not any(r["strict_clean_DRC_E4"] is True for r in physical):
             raise ValueError("Physical smoke lacks a strict internally timing-qualified route")
         if "smoke" not in parts and not any(r["strict_clean_DRC_E4"] is True for r in physical):
