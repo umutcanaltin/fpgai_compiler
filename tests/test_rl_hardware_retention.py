@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from rl_environment.infrastructure.hardware_retention import (
     compact_finished_case, require_free_space, PROJECT, PENDING, RECEIPT,
+    recover_retention, verify_retention_receipt, TRANSACTION,
 )
 
 
@@ -96,3 +97,45 @@ def test_scratch_reserve_fails_before_allocation(tmp_path):
     with pytest.raises(OSError,match="scratch reserve"):
         require_free_space(p,minimum=10**30)
     assert not p.exists()
+
+
+def test_retained_bytes_verified_on_later_audit(tmp_path):
+    case,audit=fixture(tmp_path)
+    compact_finished_case(case,audit,replay=lambda:audit)
+    verify_retention_receipt(case,audit)
+    with pytest.raises(ValueError,match="independent audit"):
+        verify_retention_receipt(case,{**audit,"qualified":True})
+    (case/PROJECT/"solution1/syn/verilog/model.v").write_bytes(b"changed")
+    with pytest.raises(ValueError,match="evidence differs"):
+        verify_retention_receipt(case,audit)
+
+
+def test_recover_uncommitted_move_without_vendor(tmp_path):
+    case,audit=fixture(tmp_path)
+    rel="solution1/csim/build/model.o"
+    pending=case/PENDING
+    dest=pending/rel
+    dest.parent.mkdir(parents=True)
+    (pending/TRANSACTION).write_text(json.dumps({"removed_project_paths":[rel]}))
+    (case/PROJECT/rel).rename(dest)
+    assert recover_retention(case)=="UNCOMMITTED_COMPACTION_ORIGINAL_PROJECT_RESTORED"
+    assert (case/PROJECT/rel).stat().st_size==5000
+    assert not pending.exists()
+
+
+def test_recover_committed_quarantine_checks_retained_bytes(tmp_path,monkeypatch):
+    case,audit=fixture(tmp_path)
+    import shutil
+    original=shutil.rmtree
+    def interrupt(path,*args,**kwargs):
+        if Path(path)==case/PENDING:
+            raise OSError("interrupted cleanup")
+        return original(path,*args,**kwargs)
+    with monkeypatch.context() as m:
+        m.setattr(shutil,"rmtree",interrupt)
+        with pytest.raises(OSError,match="interrupted cleanup"):
+            compact_finished_case(case,audit,replay=lambda:audit)
+    assert (case/RECEIPT).is_file()
+    assert recover_retention(case)=="COMMITTED_COMPACTION_QUARANTINE_REMOVED"
+    verify_retention_receipt(case,audit)
+    assert not (case/PENDING).exists()

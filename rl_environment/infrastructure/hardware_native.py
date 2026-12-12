@@ -31,7 +31,8 @@ from ..environments.hardware_space import (
 )
 from ..runtime_contract import verify_local_compiler_package
 from ..timing import audited_hls_timing
-from .hardware_retention import compact_finished_case, require_free_space
+from .hardware_retention import (compact_finished_case, require_free_space,
+    verify_retention_receipt, PENDING, RECEIPT)
 
 SCHEMA = "fpgai-research/rl-hardware-native-case/v1"
 AUDIT_SCHEMA = "fpgai-research/rl-hardware-native-audit/v1"
@@ -128,11 +129,15 @@ def _expected_testbench(state: HardwareState, samples: np.ndarray) -> str:
     )
 
 
-def audit_native_case(case: str | Path, state: HardwareState, samples: np.ndarray) -> dict:
+def audit_native_case(case: str | Path, state: HardwareState, samples: np.ndarray,
+                      *, _retention_replay: bool = False) -> dict:
     """Independent read-only replay; no Vitis/Vivado invocation."""
     case = Path(case).expanduser()
     if case.is_symlink() or not case.is_dir():
         raise ValueError("Missing or symlinked immutable native HLS case")
+    pending = case / PENDING
+    if (pending.exists() or pending.is_symlink()) and not _retention_replay:
+        raise ValueError("Interrupted native retention transaction; explicit offline recovery required")
     expected = planned_case(state, samples)
     if _json(case / "hardware_action.json") != expected:
         raise ValueError("Saved full hardware action/state/samples differ from original task")
@@ -206,7 +211,7 @@ def audit_native_case(case: str | Path, state: HardwareState, samples: np.ndarra
     if timing is None or timing["hls_timing_feasible"] is not True:
         gates.append("ORIGINAL_HLS_SCHEDULING_NOT_FEASIBLE")
     qualified = not gates
-    return {
+    result = {
         "schema": AUDIT_SCHEMA,
         "state_sha256": state.state_sha256,
         "sample_sha256": expected["sample_sha256"],
@@ -233,6 +238,10 @@ def audit_native_case(case: str | Path, state: HardwareState, samples: np.ndarra
         "native_calls_by_audit": 0,
         "note": "HLS-estimated latency only. No FPGA place/route, board inference or learned RL policy.",
     }
+    receipt = case / RECEIPT
+    if receipt.exists() or receipt.is_symlink():
+        verify_retention_receipt(case, result)
+    return result
 
 
 def execute_native_case(case: str | Path, state: HardwareState, samples: np.ndarray,
@@ -273,7 +282,7 @@ def execute_native_case(case: str | Path, state: HardwareState, samples: np.ndar
     run_vitis(case, executable=vitis, timeout_seconds=timeout_seconds)
     audit = audit_native_case(case, state, samples)
     if retention == "compact":
-        return compact_finished_case(case, audit, replay=lambda: audit_native_case(case, state, samples))
+        return compact_finished_case(case, audit, replay=lambda: audit_native_case(case, state, samples, _retention_replay=True))
     return audit
 
 

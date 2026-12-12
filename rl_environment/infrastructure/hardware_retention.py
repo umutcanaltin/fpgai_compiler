@@ -19,6 +19,7 @@ KEEP = tuple(Path("solution1") / p for p in (
 ))
 PENDING = ".fpgai-retention-pending"
 RECEIPT = "hardware_retention.json"
+TRANSACTION = "transaction.json"
 MIN_FREE_BYTES = 1024**3
 
 
@@ -98,6 +99,94 @@ def _publish(path, value):
         tmp.unlink()
 
 
+def _audit_digest(audit):
+    return sha256(json.dumps(audit, sort_keys=True, separators=(",", ":"),
+                             allow_nan=False).encode()).hexdigest()
+
+
+def _safe_rel(value):
+    p = Path(value)
+    if not isinstance(value, str) or not p.parts or p.is_absolute() or ".." in p.parts or str(p) != value:
+        raise ValueError("Unsafe retention relative path")
+    return p
+
+
+def _check_path(root, relative):
+    p = root
+    for part in relative.parts:
+        p = p / part
+        if p.is_symlink():
+            raise ValueError("Symlink in retained evidence path")
+    return p
+
+
+def verify_retention_receipt(case, audit=None):
+    """Check original retained bytes and optionally the independent audit."""
+    case = Path(case).absolute()
+    receipt = case / RECEIPT
+    if receipt.is_symlink() or not receipt.is_file():
+        raise ValueError("Missing or unsafe compact retention receipt")
+    value = json.loads(receipt.read_text())
+    if (value.get("schema") != "fpgai-research/rl-hls-retention/v1"
+            or value.get("policy") != "compact_original_evidence"
+            or value.get("identical_independent_replay") is not True
+            or type(value.get("vendor_calls_by_retention")) is not int
+            or value["vendor_calls_by_retention"] != 0):
+        raise ValueError("Invalid compact retention receipt")
+    paths = value.get("retained_sha256")
+    if not isinstance(paths, dict) or not paths:
+        raise ValueError("Missing retained original hash inventory")
+    for rel, digest in paths.items():
+        p = _check_path(case, _safe_rel(rel))
+        if not p.is_file() or _digest(p) != digest:
+            raise ValueError("Retained original evidence differs: " + rel)
+    if audit is not None and value.get("original_audit_sha256") != _audit_digest(audit):
+        raise ValueError("Compact case independent audit differs from original")
+    return value
+
+
+def _restore(case, pending, relative):
+    # Infer progress from the filesystem, NOT an in-memory list updated after
+    # rename. An interrupt between rename and bookkeeping cannot lose bytes.
+    for rel in reversed(relative):
+        p = case / PROJECT / _safe_rel(rel)
+        dest = pending / _safe_rel(rel)
+        if dest.exists() or dest.is_symlink():
+            if p.exists() or p.is_symlink():
+                raise ValueError("Both original and quarantined paths exist; manual inspection required")
+            dest.rename(p)
+        elif not (p.exists() or p.is_symlink()):
+            raise ValueError("Missing both original and quarantined path; manual inspection required")
+    shutil.rmtree(pending)
+
+
+def recover_retention(case):
+    """Explicit offline recovery only; never retry the original vendor call."""
+    case = Path(case).absolute()
+    pending = case / PENDING
+    if case.resolve() != case or pending.is_symlink() or not pending.is_dir():
+        raise ValueError("No safe pending retention transaction")
+    plan = pending / TRANSACTION
+    if plan.is_symlink() or not plan.is_file():
+        raise ValueError("Missing transaction plan; preserve quarantine for manual inspection")
+    relative = json.loads(plan.read_text())["removed_project_paths"]
+    if not isinstance(relative, list) or not relative or len(set(relative)) != len(relative):
+        raise ValueError("Invalid retention transaction paths")
+    for rel in relative:
+        path = _safe_rel(rel)
+        if any(path == k or k in path.parents or path in k.parents for k in KEEP):
+            raise ValueError("Transaction would modify retained evidence")
+    receipt = case / RECEIPT
+    if receipt.exists() or receipt.is_symlink():
+        value = verify_retention_receipt(case)
+        if value["removed_project_paths"] != relative:
+            raise ValueError("Committed transaction differs from recovery plan")
+        shutil.rmtree(pending)
+        return "COMMITTED_COMPACTION_QUARANTINE_REMOVED"
+    _restore(case, pending, relative)
+    return "UNCOMMITTED_COMPACTION_ORIGINAL_PROJECT_RESTORED"
+
+
 def compact_finished_case(case, before, *, replay):
     """Return original audit unchanged; delete only after identical replay.
 
@@ -159,17 +248,20 @@ def compact_finished_case(case, before, *, replay):
     original_bytes = _bytes(case)
     relative = [str(p.relative_to(project)) for p in discard]
     pending.mkdir(mode=0o700)
-    moved = []
+    try:
+        _publish(pending / TRANSACTION, {"removed_project_paths": relative})
+    except BaseException:
+        # No project bytes have moved yet. Preserve any interrupted plan.
+        raise
     try:
         for p in discard:
             dest = pending / p.relative_to(project)
             dest.parent.mkdir(parents=True, exist_ok=True)
             p.rename(dest)
-            moved.append((p, dest))
         after = replay()
         if after != before or _fingerprints(case, sources + keep) != retained:
             raise ValueError("Compact case audit or retained original bytes differ")
-        removed_bytes = _bytes(pending)
+        removed_bytes = _bytes(pending) - (pending / TRANSACTION).stat().st_size
         _publish(receipt, {
             "schema":"fpgai-research/rl-hls-retention/v1",
             "policy":"compact_original_evidence",
@@ -178,8 +270,7 @@ def compact_finished_case(case, before, *, replay):
             "retained_case_bytes_before_receipt":original_bytes-removed_bytes,
             "removed_project_paths":relative,
             "retained_sha256":retained,
-            "original_audit_sha256":sha256(json.dumps(before, sort_keys=True,
-                separators=(",", ":"), allow_nan=False).encode()).hexdigest(),
+            "original_audit_sha256":_audit_digest(before),
             "identical_independent_replay":True,
             "vendor_calls_by_retention":0,
         })
@@ -187,9 +278,16 @@ def compact_finished_case(case, before, *, replay):
         # Never destroy the only copy on exception. If the receipt already
         # exists, the transaction is committed and quarantine is disposable.
         if not receipt.exists():
-            for p, dest in reversed(moved):
-                dest.rename(p)
-            shutil.rmtree(pending)
+            _restore(case, pending, relative)
         raise
     shutil.rmtree(pending)
     return before
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Offline interrupted HLS retention recovery; no vendor calls")
+    parser.add_argument("--case", required=True)
+    parser.add_argument("--recover", action="store_true", required=True)
+    args = parser.parse_args()
+    print(recover_retention(args.case))
