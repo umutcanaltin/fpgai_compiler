@@ -31,6 +31,7 @@ from ..environments.hardware_space import (
 )
 from ..runtime_contract import verify_local_compiler_package
 from ..timing import audited_hls_timing
+from .hardware_retention import compact_finished_case, require_free_space
 
 SCHEMA = "fpgai-research/rl-hardware-native-case/v1"
 AUDIT_SCHEMA = "fpgai-research/rl-hardware-native-audit/v1"
@@ -236,8 +237,10 @@ def audit_native_case(case: str | Path, state: HardwareState, samples: np.ndarra
 
 def execute_native_case(case: str | Path, state: HardwareState, samples: np.ndarray,
                         *, vitis: str = "vitis_hls",
-                        timeout_seconds: int = 7200) -> dict:
-    """Explicit one-shot original Vitis. Failed directories remain immutable."""
+                        timeout_seconds: int = 7200, retention: str = "compact") -> dict:
+    """Explicit one-shot original Vitis; successful cases retain audited evidence."""
+    if retention not in ("compact", "full"):
+        raise ValueError("Native retention must be compact or full")
     source_plan = planned_case(state, samples)
     case = Path(case).expanduser()
     if case.exists() or case.is_symlink():
@@ -250,6 +253,7 @@ def execute_native_case(case: str | Path, state: HardwareState, samples: np.ndar
     from shutil import which
     if which(vitis) is None:
         raise FileNotFoundError(f"Original Vitis HLS executable not available: {vitis}")
+    require_free_space(case.parent)
     artifact = compile_state(state)
     source_plan["cpp_sha256"] = artifact.emission.manifest["cpp_sha256"]
     parent = case.parent
@@ -267,7 +271,10 @@ def execute_native_case(case: str | Path, state: HardwareState, samples: np.ndar
         out.write("\n")
     # Preserve an attempted source-pinned native case even if tool raises.
     run_vitis(case, executable=vitis, timeout_seconds=timeout_seconds)
-    return audit_native_case(case, state, samples)
+    audit = audit_native_case(case, state, samples)
+    if retention == "compact":
+        return compact_finished_case(case, audit, replay=lambda: audit_native_case(case, state, samples))
+    return audit
 
 
 def _load_edit_list(path: str | None) -> list[HardwareEdit]:
