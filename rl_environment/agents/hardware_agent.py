@@ -245,6 +245,7 @@ def _native_feedback(info: dict, reward: float) -> bool:
     if not isinstance(info, dict) or info.get("schema") != (
             "fpgai-research/rl-hardware-gym-native/v1"):
         raise ValueError("Missing original-native Gym transition receipt")
+    from ..infrastructure.hardware_numeric_evidence import audited_numerical_rejection
     audit = info.get("original_vitis_audit")
     if not isinstance(audit, dict) or any((
         audit.get("schema") != "fpgai-research/rl-hardware-native-audit/v1",
@@ -253,7 +254,7 @@ def _native_feedback(info: dict, reward: float) -> bool:
         audit.get("native_invocation_present") is not True,
         audit.get("native_calls_by_audit") != 0,
         audit.get("original_vitis_completed_successfully") is not True,
-        audit.get("csim_passed") is not True,
+        not (audit.get("csim_passed") is True or audited_numerical_rejection(audit)),
         audit.get("evidence") != "E3-HLS-synthesis-report",
         type(info.get("qualified")) is not bool,
         type(info.get("native_vitis_calls")) is not int,

@@ -109,15 +109,18 @@ def _validated_native_result(result: dict, *, case: Path, state: HardwareState,
         raise RuntimeError("Original Vitis HLS report lacks independent source/task attestation")
     # A failed/partial vendor invocation is an infrastructure error,
     # NOT a verified infeasible hardware design. All trainable negative
-    # rewards must also be backed by full original E3 + passing CSim,
+    # rewards must be backed by full original E3 + attested CSim outcome,
     # numeric metrics, real whole-top cycles/resources and parsed timing.
+    from ..infrastructure.hardware_numeric_evidence import audited_numerical_rejection
+    csim_observed = (result.get("csim_passed") is True or audited_numerical_rejection(
+        result, tolerance=state.max_absolute_error, samples=plan["sample_shape"][0]))
     measured = result.get("original_hls_resource_consumed")
     timing = result.get("hls_timing") or {}
     raw_cycles = result.get("raw_hls_worst_case_cycles")
     error = result.get("csim_max_absolute_error")
     if (
         result.get("original_vitis_completed_successfully") is not True
-        or result.get("csim_passed") is not True
+        or not csim_observed
         or result.get("evidence") != "E3-HLS-synthesis-report"
         or type(raw_cycles) is not int or raw_cycles <= 0
         or not isinstance(measured, dict)
@@ -129,7 +132,7 @@ def _validated_native_result(result: dict, *, case: Path, state: HardwareState,
     ):
         missing = []
         if result.get("original_vitis_completed_successfully") is not True: missing.append("vendor_completion")
-        if result.get("csim_passed") is not True: missing.append("passing_csim")
+        if not csim_observed: missing.append("attested_csim_outcome")
         if result.get("evidence") != "E3-HLS-synthesis-report": missing.append("E3_report")
         if type(raw_cycles) is not int or raw_cycles <= 0: missing.append("positive_whole_top_cycles")
         if not isinstance(measured, dict):

@@ -465,3 +465,31 @@ def test_frequency_objective_requires_a_learnable_clock(env_task):
             max_absolute_error=.1,initial_clock_ns=14.,fixed_clock_ns=14.,
             reward_mode="dense_frequency",reward_reference_ns=10.,execute_native=False)
     assert not root.exists()
+
+
+def test_hw03_attested_numerical_failure_earns_negative_reward(env_task,monkeypatch):
+    env=_new_env(env_task,execute_native=True,max_vitis_calls=1)
+    env.reset()
+    def rejected(case,state,samples):
+        row=_fake_hls_result(case,state,samples,qualified=False)
+        error=state.max_absolute_error*1.2
+        n=len(samples)
+        row.update(csim_passed=False,csim_max_absolute_error=error,
+            gate_failures=["REFERENCE_NUMERICAL_ERROR_MISSING_OR_EXCEEDED"],
+            hls_timing={"hls_timing_feasible":True,"hls_estimated_clock_ns":8.462},
+            numerical_rejection_evidence={"numerical_tolerance":state.max_absolute_error,
+                "prepared_samples":n,"prepared_outputs_per_sample":3,
+                "csim_receipt":{"passed":False,"marker":"FPGAI_CSIM_STATUS=failed",
+                    "source":"logs/vitis.stdout.log","samples":n,"outputs_per_sample":3,
+                    "failures":1,"cosine":.9,"rmse":error/2,"max_absolute_error":error}})
+        return row
+    def execute(case,state,samples,**kwargs):
+        case.mkdir()
+        return rejected(case,state,samples)
+    monkeypatch.setattr(hardware_native,"execute_native_case",execute)
+    monkeypatch.setattr(hardware_native,"audit_native_case",rejected)
+    _,reward,terminated,truncated,info=env.step((0,15.0))
+    assert reward==-.05 and not info["qualified"]
+    assert terminated or truncated
+    from rl_environment.agents.hardware_agent import _native_feedback
+    assert _native_feedback(info,reward) is False

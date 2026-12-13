@@ -31,6 +31,7 @@ from ..environments.hardware_space import (
 )
 from ..runtime_contract import verify_local_compiler_package
 from ..timing import audited_hls_timing
+from .hardware_numeric_evidence import confirmed_numerical_rejection
 from .hardware_retention import (compact_finished_case, require_free_space,
     verify_retention_receipt, PENDING, RECEIPT)
 
@@ -164,13 +165,17 @@ def audit_native_case(case: str | Path, state: HardwareState, samples: np.ndarra
     native_path = case / "vitis_invocation.json"
     native = _json(native_path) if native_path.is_file() else {}
     summary = summarize_case(str(case))
+    numeric = summary.get("csim_receipt") or {}
+    rejected_numerically = (summary.get("csim_passed") is False and confirmed_numerical_rejection(
+        numeric, state.max_absolute_error, samples=manifest.get("csim_sample_count"),
+        outputs=manifest.get("csim_outputs_per_sample")))
     valid_native = (
         native.get("tool") == "vitis_hls"
         and native.get("completed_successfully") is True
         and native.get("returncode") == 0
         and native.get("inputs_stable_during_execution") is True
         and summary.get("evidence") == "E3-HLS-synthesis-report"
-        and summary.get("csim_passed") is True
+        and (summary.get("csim_passed") is True or rejected_numerically)
         and summary.get("source_sha256") == source.manifest["cpp_sha256"]
         and summary.get("target_part") == state.part
         and summary.get("clock_ns") == state.clock_ns
@@ -179,7 +184,6 @@ def audit_native_case(case: str | Path, state: HardwareState, samples: np.ndarra
     gates = []
     if not valid_native:
         gates.append("ORIGINAL_NATIVE_E3_CSIM_SOURCE_NOT_QUALIFIED")
-    numeric = summary.get("csim_receipt") or {}
     error = numeric.get("max_absolute_error")
     if (type(error) not in (int, float) or not isfinite(error)
             or error > state.max_absolute_error):
@@ -238,6 +242,12 @@ def audit_native_case(case: str | Path, state: HardwareState, samples: np.ndarra
         "native_calls_by_audit": 0,
         "note": "HLS-estimated latency only. No FPGA place/route, board inference or learned RL policy.",
     }
+    if valid_native and rejected_numerically:
+        result["numerical_rejection_evidence"] = {
+            "csim_receipt": numeric, "numerical_tolerance": state.max_absolute_error,
+            "prepared_samples": manifest["csim_sample_count"],
+            "prepared_outputs_per_sample": manifest["csim_outputs_per_sample"],
+        }
     receipt = case / RECEIPT
     if receipt.exists() or receipt.is_symlink():
         verify_retention_receipt(case, result)
