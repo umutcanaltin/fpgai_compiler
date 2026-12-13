@@ -424,3 +424,21 @@ def test_frequency_checkpoint_requires_explicit_matching_objective(tmp_path, mon
                      {**plan,"reward_mode":"dense_latency"}):
         with pytest.raises(ValueError,match="matched original objective"):
             check(valid,bad_plan)
+
+
+def test_long_training_1000_episode_budget_and_matched_network_resets(tmp_path):
+    from collections import Counter
+    tasks = campaign.read_tasks(_manifest(tmp_path))
+    common = dict(tasks=tasks, split="train", episodes=1000, calls_per_episode=10,
+        total_authorized_calls=None, seed=111, evaluation=False, checkpoint=None,
+        hidden=16, ppo_epochs=3, ppo_clip=.2)
+    a=campaign.campaign_plan(method="ppo",**common)
+    b=campaign.campaign_plan(method="actor_critic",**common)
+    assert a["planned_max_original_vitis_calls"]==10000
+    assert a["schedule"]==b["schedule"]
+    assert sum(Counter(a["schedule"]).values())==1000
+    assert a["policy_update_schedule"]=="complete_audited_episode_only"
+    with pytest.raises(ValueError,match="safety cap"):
+        campaign.campaign_plan(method="ppo",**{**common,"calls_per_episode":11})
+    with pytest.raises(ValueError,match="safety cap"):
+        campaign.campaign_plan(method="ppo",**{**common,"episodes":999})

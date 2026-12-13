@@ -271,3 +271,23 @@ def test_readonly_campaign_audit_preserves_cpu_rng(monkeypatch):
     with pytest.raises(ValueError,match="fixture"):
         campaign.audit_campaign(root="unused",tasks=())
     assert torch.equal(before,torch.get_rng_state())
+
+
+def test_long_training_full_only_and_matched_budget(tmp_path):
+    from examples.make_hw_rl_benchmark_catalog import make_catalog
+    manifest=make_catalog(tmp_path/"catalog",seed=111,topology_diverse=True,clock_ns=32.)
+    tasks=read_tasks(manifest)
+    opts=dict(tasks_path=manifest,root=tmp_path/"native",source_sha="a"*40,
+        profile="full",seeds=[111,222,333],clock_regime="search",
+        reward_mode="dense_latency",reward_reference_ns=10000.,ablations=True,
+        vitis="DO_NOT_CALL_VITIS",timeout=1,learning_curve=True,long_training=True)
+    plan=experiment.build_plan(tasks,**opts)
+    train=[j["plan"] for j in plan["jobs"] if j["plan"]["split"]=="train"]
+    assert all(p["episodes"]==1000 and p["planned_max_original_vitis_calls"]==10000 for p in train)
+    from collections import Counter
+    assert set(Counter(train[0]["schedule"]).values())=={10}
+    assert plan["registered_learning_curve"]["checkpoint_episodes"]==[0,250,500,750,1000]
+    assert plan["registered_episode_training"]["minimum_1000_episode_protocol"]
+    assert not Path(plan["root"]).exists()
+    with pytest.raises(ValueError,match="requires full"):
+        experiment.build_plan(tasks,**{**opts,"profile":"smoke"})

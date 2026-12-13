@@ -1,3 +1,7 @@
+### 2026-12-13: long episodic paper experiments
+
+- Register 1000 training episodes per learned main treatment and independent seed, with reset initial network/architecture and shared policy/optimizer carried across episodes. The default 100 distinct training graphs recur ten times in seeded permutations. Explicit --long-training selects this paper protocol; short full and smoke runs are engineering qualification only. Report complete episodic rewards and native-call efficiency, not a live dashboard requirement. No global optimum claim, no synthetic hardware measurements, no heldout updates, and no new native calls without exact authorization.
+
 ## 2026-12-06 — HW-RL-37 maximum qualified clock-frequency study
 
 - Owner requires agent to find highest feasible clock independently of inference latency. Separate opt-in dense_frequency objective (10 ns reference, reward 10/(10+qualified requested period)-0.005; original independently audited infeasibility -0.05). Legacy latency rewards unchanged. Same source/legal action constraints, all hard gates, 2–32 ns / 0.01 ns native resolution, 500 MHz search ceiling, not global Fmax. Classical adaptive controls optimize the same period objective.

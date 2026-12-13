@@ -107,7 +107,7 @@ def _learning_curve_rows(saved, runs, tasks):
         return []
     seeds = saved["options"]["seeds"]
     validation = [t.id for t in tasks if t.split == "validation"]
-    train_count = len([t for t in tasks if t.split == "train"])
+    train_count = max(registration["checkpoint_episodes"])
     rows = []
     def by_task(run):
         return {e["task_id"]: run["trials_by_episode"][e["episode"]] for e in run["episodes"]}

@@ -228,8 +228,10 @@ def campaign_plan(*, tasks, split, method, episodes, calls_per_episode,
             or not 1 <= calls_per_episode <= 30):
         raise ValueError("Native calls per episode must be in [1,30]")
     total = episodes * calls_per_episode
-    if total > 5000:
-        raise ValueError("Campaign exceeds prospective 5000-call safety cap")
+    # Long paper training is still bounded, with explicit per-segment authorization.
+    maximum = 10000 if (split == "train" and not evaluation and method not in NO_CHECKPOINT_METHODS and episodes == 1000) else 5000
+    if total > maximum:
+        raise ValueError(f"Campaign exceeds prospective {maximum}-call safety cap")
     if total_authorized_calls is not None and (
             type(total_authorized_calls) is not int
             or total_authorized_calls != total):
@@ -935,6 +937,7 @@ def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
             ),
         )
         observation, info = environment.reset(seed=plan["seed"] + i)
+        episode_initial_sha = info["state_sha256"]
         if isinstance(agent, RandomHardwarePolicy):
             agent.rng = np.random.default_rng(np.random.SeedSequence([plan["seed"], i]))
             if isinstance(agent, AdaptiveHardwareSearch):
@@ -1046,6 +1049,7 @@ def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
         _append_jsonl(episode_journal, {
             "schema": "fpgai-research/hardware-rl-episode/v1",
             "episode": i, "task_id": task.id,
+            "initial_state_sha256": episode_initial_sha,
             "native_calls": len(rewards),
             "qualified_calls": sum(
                 bool(t["audit"]["qualified"]) for t in environment.history
@@ -1236,6 +1240,7 @@ def _audit_campaign_impl(*, root: str | Path, tasks, allow_incomplete: bool = Fa
                     or gradient.get("gradient_updates") != t["episode"] * epochs):
                 raise ValueError("Original episodic policy buffer receipt disagrees")
         groups.setdefault(t["episode"], []).append(t)
+    initial_state_by_episode = {}
     for episode_index, group in sorted(groups.items()):
         if not 0 <= episode_index < metadata["episodes"]:
             raise ValueError("Invalid episode index in original trial journal")
@@ -1249,6 +1254,7 @@ def _audit_campaign_impl(*, root: str | Path, tasks, allow_incomplete: bool = Fa
             max_absolute_error=task.max_absolute_error,
             limits=TargetLimits(max_parallel_units=task.max_parallel_units),
         )
+        initial_state_by_episode[episode_index] = state.state_sha256
         best = None
         visited = set()
         if len(group) > metadata["original_vitis_calls_per_episode"]:
@@ -1345,6 +1351,7 @@ def _audit_campaign_impl(*, root: str | Path, tasks, allow_incomplete: bool = Fa
         if (record.get("schema") != "fpgai-research/hardware-rl-episode/v1"
                 or record.get("episode") != i
                 or record.get("task_id") != metadata["schedule"][i]
+                or record.get("initial_state_sha256") != initial_state_by_episode.get(i)
                 or record.get("native_calls") != metadata["original_vitis_calls_per_episode"]
                 or record.get("native_calls") != len(groups.get(i, ()))
                 or record.get("qualified_calls") != sum(

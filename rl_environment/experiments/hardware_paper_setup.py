@@ -34,7 +34,8 @@ def _hash(path):
 def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
           catalog_seed=111, vitis="vitis_hls", timeout=7200,
           mlp_directory=None, cnn_directory=None, samples_per_task=8,
-          transfer_target=None, external_hls4ml=False, comprehensive=False, frequency=False):
+          transfer_target=None, external_hls4ml=False, comprehensive=False, frequency=False,
+          long_training=False):
     from examples.make_hw_rl_benchmark_catalog import make_catalog
     from examples.make_hw_rl_scenario_demo import make_demo_catalog
     from examples.append_hw_rl_trained_mnist import append_mnist
@@ -46,6 +47,7 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
         raise ValueError("At least three independent registered seeds required")
     if bool(mlp_directory) != bool(cnn_directory):
         raise ValueError("Provide both original private MNIST directories or neither")
+    if type(long_training) is not bool:raise ValueError("Explicit Boolean long training flag required")
     if type(frequency) is not bool:raise ValueError("Explicit Boolean frequency study flag required")
     frequency=frequency or comprehensive
     if frequency and "search" not in clock_regimes:raise ValueError("Frequency study requires search clock regime")
@@ -95,7 +97,7 @@ def setup(root, *, seeds=DEFAULT_SEEDS, clock_regimes=("fixed", "search"),
         _write_json_new(study/"smoke_source_preflight.json", smoke_check)
         full = build_plan(full_tasks, tasks_path=full_path, root=study/"full_native",
                           profile="full", seeds=list(seeds), clock_regime=regime,
-                          smoke_plan_file=smoke_file, learning_curve=True, **common)
+                          smoke_plan_file=smoke_file, learning_curve=True, long_training=long_training, **common)
         _compatible_smoke_plan(full, full_tasks)
         full_check = source_preflight(full_tasks, clock_regime=regime,
                             reward_mode=common["reward_mode"], reward_reference_ns=common["reward_reference_ns"],
@@ -318,11 +320,12 @@ def main(argv=None):
     p.add_argument("--transfer-target-json")
     p.add_argument("--external-hls4ml",action="store_true")
     p.add_argument("--comprehensive",action="store_true",help="Require both clock regimes, five seeds, original trained models, explicit transfer target, external grid and frequency study")
+    p.add_argument("--long-training",action="store_true",help="Register 1000 training episodes per learned treatment and seed in every full main study")
     p.add_argument("--frequency",action="store_true",help="Register a separate maximum-clock training and heldout study; implied by comprehensive")
     a=p.parse_args(argv)
     try:
         if a.status:
-            if a.seed or a.clock_regime or a.mlp_directory or a.cnn_directory or a.transfer_target_json or a.external_hls4ml or a.comprehensive or a.frequency:
+            if a.seed or a.clock_regime or a.mlp_directory or a.cnn_directory or a.transfer_target_json or a.external_hls4ml or a.comprehensive or a.frequency or a.long_training:
                 raise ValueError("Existing setup status uses pinned inputs")
             result=readiness(a.root)
             print(json.dumps(result,indent=2,sort_keys=True,allow_nan=False))
@@ -333,7 +336,8 @@ def main(argv=None):
                      mlp_directory=a.mlp_directory,cnn_directory=a.cnn_directory,
                      samples_per_task=a.samples_per_task,
                      transfer_target=json.loads(_regular_file(Path(a.transfer_target_json)).read_text()) if a.transfer_target_json else None,
-                     external_hls4ml=a.external_hls4ml,comprehensive=a.comprehensive,frequency=a.frequency)
+                     external_hls4ml=a.external_hls4ml,comprehensive=a.comprehensive,frequency=a.frequency,
+                     long_training=a.long_training)
         print(json.dumps(result,indent=2,sort_keys=True,allow_nan=False))
         return 0
     except (ValueError,TypeError,KeyError,OSError,RuntimeError,ImportError) as exc:

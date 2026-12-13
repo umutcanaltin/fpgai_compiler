@@ -36,9 +36,12 @@ CONTROLS = ("random", "local_adaptive", "bayes_linear", "untrained_gnn")
 def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                clock_regime, reward_mode, reward_reference_ns, ablations,
                vitis, timeout, extended_controls=False, smoke_plan_file=None,
-               learning_curve=False, bottleneck_control=False, contract_ablation=False):
+               learning_curve=False, bottleneck_control=False, contract_ablation=False,
+               long_training=False):
     if profile not in ("smoke", "full"):
         raise ValueError("Unknown experiment profile")
+    if type(long_training) is not bool or (long_training and profile != "full"):
+        raise ValueError("1000-episode training requires full profile")
     if type(contract_ablation) is not bool:
         raise ValueError("Explicit Boolean compiler contract ablation required")
     if type(bottleneck_control) is not bool:
@@ -85,7 +88,9 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
         raise ValueError("Full protocol requires at least ten unique graphs in each heldout split")
     # Use every training graph at least once. Never describe repetitions as
     # independent graph generalization.
-    train_episodes = len(splits["train"])
+    train_episodes = 1000 if long_training else len(splits["train"])
+    if train_episodes < len(splits["train"]):
+        raise ValueError("Training schedule must cover every original training graph")
     # Extended acquisition controls need more than two calls to exercise
     # their adaptive selection after initial observations.
     calls = (4 if extended_controls else 2) if profile == "smoke" else 10
@@ -187,6 +192,7 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
                    ablations=ablations, vitis=vitis, timeout=timeout,
                    extended_controls=extended_controls, learning_curve=learning_curve,
                    bottleneck_control=bottleneck_control, contract_ablation=contract_ablation,
+                   long_training=long_training,
                    smoke_plan_file=str(smoke_path) if smoke_path is not None else None)
     warm_registration=warm_start_contract(profile=profile,clock_regime=clock_regime,reward_mode=reward_mode,seeds=seeds,tasks=tasks,calls=calls)
     counts = {split: sum(j["plan"]["planned_max_original_vitis_calls"]
@@ -230,6 +236,11 @@ def build_plan(tasks, *, tasks_path, root, source_sha, profile, seeds,
             "scope": "per_heldout_task_seed_budget", "infeasible_has_empty_frontier": True,
             "hypervolume_computed": False, "training_reward_unchanged": True},
         "test_gate_requires_all_seeds_training_and_validation": profile == "full",
+        "registered_episode_training": {"episodes_per_learned_treatment_seed":train_episodes,
+            "native_calls_per_episode":calls,"initial_network_reset_each_episode":True,
+            "shared_policy_weights_retained_across_episodes":True,
+            "minimum_1000_episode_protocol":long_training,
+            "repeated_graphs_not_independent_tasks":True},
         "registered_learning_curve": {"enabled": learning_curve,
             "split": "validation", "method": "ppo",
             "checkpoint_episodes": ([0, *milestones, train_episodes] if learning_curve else []),
@@ -629,6 +640,7 @@ def main(argv=None):
                         help="Include audited pressure-guided coordinate baseline (not AutoDSE)")
     parser.add_argument("--learning-curve", action="store_true",
                         help="Full profile only: preregister frozen 25/50/75%% PPO validation checkpoints")
+    parser.add_argument("--long-training", action="store_true", help="Full profile: 1000 training episodes per learned treatment and seed")
     parser.add_argument("--extended-controls", action="store_true",
                         help="Also include GP-UCB, Parzen local and elite mutation controls")
     parser.add_argument("--vitis", default="vitis_hls")
@@ -651,7 +663,7 @@ def main(argv=None):
             raise ValueError("Segment size requires run/resume job")
         if args.run_job or args.audit_job or args.resume_job or args.acceptance or args.status or args.run_smoke or args.run_phase:
             saved = json.loads(_regular_file(path).read_text())
-            if args.tasks or args.root or args.smoke_plan:
+            if args.tasks or args.root or args.smoke_plan or args.long_training:
                 raise ValueError("Existing plan pins original manifest, root and smoke reference")
             if args.run_job or args.resume_job:
                 result = execute_job(saved, args.run_job or args.resume_job,
@@ -693,6 +705,7 @@ def main(argv=None):
                 extended_controls=args.extended_controls,
                 smoke_plan_file=args.smoke_plan, learning_curve=args.learning_curve,
                 bottleneck_control=args.bottleneck_control, contract_ablation=args.contract_ablation,
+                long_training=args.long_training,
             )
             preflight = source_preflight(
                 tasks, clock_regime=args.clock_regime, reward_mode=args.reward_mode,

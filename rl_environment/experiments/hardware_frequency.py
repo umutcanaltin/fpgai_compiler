@@ -132,7 +132,7 @@ def report(root,output):
     # Validation learning curves use identical frozen checkpoint milestones,
     # never choose the final test checkpoint from these observations.
     val_tasks=[t["id"] for t in frequency["task_definitions"] if t["split"]=="validation"]
-    train_count=sum(t["split"]=="train" for t in frequency["task_definitions"])
+    train_count=max(frequency["registered_learning_curve"]["checkpoint_episodes"],default=0)
     learning=[]
     for count in frequency["registered_learning_curve"]["checkpoint_episodes"]:
         label="untrained_gnn" if count==0 else "ppo" if count==train_count else f"ppo_checkpoint_{count:04d}"
