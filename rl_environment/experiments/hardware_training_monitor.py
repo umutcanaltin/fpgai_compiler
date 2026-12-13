@@ -11,6 +11,7 @@ import argparse
 import csv
 from datetime import datetime
 import html
+from hashlib import sha256
 import io
 import json
 from math import isfinite
@@ -123,6 +124,9 @@ def read_job(job):
         budget = meta["original_vitis_calls_per_episode"]
         if type(budget) is not int or budget<1:
             raise ValueError("Invalid original episode budget")
+        # Read committed episode boundaries first, then the step prefix.
+        # The writer appends steps before committing the completed episode.
+        committed = _jsonl(job/"episodes.jsonl")
         groups = {}
         for i,row in enumerate(_jsonl(job/"trials.jsonl")):
             ep, st = divmod(i,budget)
@@ -131,7 +135,7 @@ def read_job(job):
             value = _step(job,row,i+1,ep,st,row.get("best_qualified_latency_ns"),row["reward"])
             steps.append(value)
             groups.setdefault(ep,[]).append(value)
-        for i,row in enumerate(_jsonl(job/"episodes.jsonl")):
+        for i,row in enumerate(committed):
             group = groups.get(i,[])
             if row["episode"]!=i or len(group)!=budget or row["native_calls"]!=budget or any(v["task_id"]!=row["task_id"] for v in group):
                 raise ValueError("Incomplete or inconsistent completed episode")
@@ -157,7 +161,7 @@ def read_job(job):
                             "requested_clock_ns":a.get("requested_clock_ns")},i+1,i,0,latency,row["reward"])
             steps.append(step)
             episodes.append(_episode(i,[step],row["reward"],row["gradient"]))
-    cumulative=0.; time_known=True; first=None
+    cumulative=0.; time_known=True; first=steps[0]["native_started_epoch_s"] if steps else None
     for row in steps:
         duration=row["vendor_seconds"]; start=row["native_started_epoch_s"]
         if duration is None:
@@ -165,8 +169,6 @@ def read_job(job):
         else:
             cumulative+=duration
         row["cumulative_vendor_seconds"]=cumulative if time_known else None
-        if start is not None and first is None:
-            first=start
         row["elapsed_wall_seconds_at_native_end"]=(start-first+duration
             if start is not None and duration is not None and first is not None and start>=first else None)
     for i,row in enumerate(episodes):
@@ -235,7 +237,11 @@ def _svg(series, *, x_label, title):
     return "".join(parts)
 
 
-def render(data, jobs, refresh):
+def _job_slug(path):
+    return sha256(str(path).encode()).hexdigest()[:20]
+
+
+def render(data, jobs, refresh, *, history_prefix="jobs/"):
     esc=html.escape
     steps,episodes=data["steps"],data["episodes"]
     formula=reward_description(data["reward_mode"],data["reward_reference_ns"])
@@ -249,8 +255,10 @@ def render(data, jobs, refresh):
         _svg([("Episode return",point(episodes,"elapsed_wall_seconds_at_native_end","episode_return"),"#2167a9")],x_label="Elapsed seconds at native completion",title="Reward versus elapsed time (original invocation receipts)"),
         _svg([(k.replace("_"," "),point(episodes,"episode",k),color) for k,color in (("loss","#2167a9"),("actor_loss","#0b846e"),("critic_loss","#d56b18"),("supervised_feasibility_loss","#8e5ab4"))],x_label="Completed episode",title="Optimizer losses (last gradient epoch)"),
         _svg([("Qualified fraction",point(episodes,"episode","qualified_fraction"),"#0b846e")],x_label="Completed episode",title="Native qualification rate"),
+        _svg([("Best latency in episode",point(episodes,"episode","best_qualified_latency_ns"),"#2167a9")],x_label="Completed episode",title="Best qualified HLS latency (ns; gaps are infeasible)"),
+        _svg([("Requested clock",point(steps,"native_call","requested_clock_ns"),"#0b846e")],x_label="Native compilation number",title="Requested HLS clock period (ns)"),
     ]
-    inventory="".join(f"<li>{esc(str(p))}</li>" for p in jobs[:100])
+    inventory="".join(f"<li><a href=\"{history_prefix}{_job_slug(p)}/index.html\">{esc(str(p))}</a></li>" for p in jobs)
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
     <meta http-equiv="refresh" content="{refresh}"><title>FPGAI RL training monitor</title>
     <style>body{{font:16px system-ui;margin:32px auto;max-width:980px;padding:0 20px;color:#182334;background:#f8fafc}}section{{background:white;padding:18px;border:1px solid #d5dce5;border-radius:12px;margin:12px 0}}svg{{width:100%;font-size:11px}}code{{overflow-wrap:anywhere}}h1{{font-size:25px}}h3{{margin:8px 0}}li{{font-size:13px;overflow-wrap:anywhere}}</style>
@@ -288,19 +296,37 @@ def main(argv=None):
     a=p.parse_args(argv)
     root=Path(a.root or a.job).expanduser().resolve()
     out=Path(a.output).expanduser().resolve()
-    if not root.is_dir() or out==root or out.is_relative_to(root) or root.is_relative_to(out) or a.watch<0 or (a.watch and a.watch<2):
+    evidence = next((p for p in (root,*root.parents) if (p/"setup.json").is_file()),root)
+    if not root.is_dir() or out==evidence or out.is_relative_to(evidence) or evidence.is_relative_to(out) or a.watch<0 or (a.watch and a.watch<2):
         p.error("Require existing evidence, separate dashboard directory and refresh >=2 seconds")
     out.mkdir(parents=True,exist_ok=True)
     try:
         while True:
             jobs=[root] if a.job else discover(root)
             if jobs:
-                data=read_job(jobs[0])
-                _atomic(out/"steps.csv",_csv(data["steps"]))
-                _atomic(out/"episodes.csv",_csv(data["episodes"]))
-                _atomic(out/"index.html",render(data,jobs,a.watch or 30))
-                last=data["episodes"][-1] if data["episodes"] else {}
-                print(f"{data['label']} | episodes {len(data['episodes'])}/{data['planned_episodes']} | native calls {len(data['steps'])} | return {last.get('episode_return')} | {out/'index.html'}",flush=True)
+                # The root view follows the active job, while every discovered
+                # job receives its own stable CSV and HTML paths. Completed
+                # jobs need not be reread on every polling interval.
+                for job in jobs:
+                    dest=out/"jobs"/_job_slug(job)
+                    if job!=jobs[0] and (dest/"index.html").is_file():
+                        continue
+                    try:
+                        data=read_job(job)
+                    except (OSError,ValueError,TypeError,KeyError) as error:
+                        if not a.watch:raise
+                        print(f"Journal not currently readable for {job}: {error}; retaining last snapshot",flush=True)
+                        continue
+                    dest.mkdir(parents=True,exist_ok=True)
+                    _atomic(dest/"steps.csv",_csv(data["steps"]))
+                    _atomic(dest/"episodes.csv",_csv(data["episodes"]))
+                    _atomic(dest/"index.html",render(data,jobs,a.watch or 30,history_prefix="../"))
+                    if job==jobs[0]:
+                        _atomic(out/"steps.csv",_csv(data["steps"]))
+                        _atomic(out/"episodes.csv",_csv(data["episodes"]))
+                        _atomic(out/"index.html",render(data,jobs,a.watch or 30))
+                        last=data["episodes"][-1] if data["episodes"] else {}
+                        print(f"{data['label']} | episodes {len(data['episodes'])}/{data['planned_episodes']} | native calls {len(data['steps'])} | return {last.get('episode_return')} | {out/'index.html'}",flush=True)
             else:
                 _atomic(out/"index.html",f"<meta http-equiv='refresh' content='{a.watch or 30}'><h1>No training journals yet</h1><p>{html.escape(str(root))}</p>")
                 print("No training journals yet",flush=True)

@@ -55,6 +55,8 @@ def test_discovery_ignores_frozen_and_writes_only_external_dashboard(tmp_path):
     assert main(["--root",str(root),"--output",str(output)])==0
     assert (output/"index.html").is_file()
     assert "episode_return" in (output/"episodes.csv").read_text()
+    assert len(list((output/"jobs").glob("*/index.html")))==1
+    assert "jobs/" in (output/"index.html").read_text()
     assert before=={str(p.relative_to(root)):p.read_bytes() for p in root.rglob("*") if p.is_file()}
     with pytest.raises(SystemExit):
         main(["--root",str(root),"--output",str(root/"bad")])

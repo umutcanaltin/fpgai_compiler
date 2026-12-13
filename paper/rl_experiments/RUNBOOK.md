@@ -133,3 +133,5 @@ python -m rl_environment.experiments.hardware_training_monitor \
 ```
 
 Open the output index.html in your browser. The dashboard automatically follows the most recently active training job, or replace --root with --job EXACT_TRAINING_JOB_ROOT to pin a specific job. CSV outputs are derived and refreshed; the immutable journals are the source of truth. Ctrl+C stops only the monitor. Incomplete episodes show step rewards, not completed episode returns. Timing axes use original invocation timestamps/durations when available. It is not independent hardware qualification and never launches native tools. Use fresh source-pinned campaign registration for the changed actor-critic update semantics; do not rerun or overwrite previous cases.
+
+The monitor also preserves each discovered job's separate derived CSV/HTML under the dashboard directory's jobs/ folder; the index follows the latest active job and links to individual job curves. It retries transient read errors in watch mode without replacing the last valid snapshot. No combined reward curve across algorithms or objectives is produced.
