@@ -127,7 +127,20 @@ def _validated_native_result(result: dict, *, case: Path, state: HardwareState,
         or not isinstance(timing, dict)
         or type(timing.get("hls_timing_feasible")) is not bool
     ):
-        raise RuntimeError("Incomplete original E3/CSim/native evidence cannot earn a learning reward")
+        missing = []
+        if result.get("original_vitis_completed_successfully") is not True: missing.append("vendor_completion")
+        if result.get("csim_passed") is not True: missing.append("passing_csim")
+        if result.get("evidence") != "E3-HLS-synthesis-report": missing.append("E3_report")
+        if type(raw_cycles) is not int or raw_cycles <= 0: missing.append("positive_whole_top_cycles")
+        if not isinstance(measured, dict):
+            missing.append("resource_measurements")
+        else:
+            missing.extend("resource:"+name for name in RESOURCE_NAMES
+                           if type(measured.get(name)) is not int or measured[name]<0)
+        if type(error) not in (float,int) or not isfinite(error) or error<0: missing.append("finite_numeric_error")
+        if not isinstance(timing,dict) or type(timing.get("hls_timing_feasible")) is not bool: missing.append("parsed_timing")
+        raise RuntimeError("Incomplete original E3/CSim/native evidence cannot earn a learning reward; "
+                           f"case={case}; missing_or_failed={missing}; gates={result.get('gate_failures')}")
     if result["qualified"]:
         cycles = result.get("hls_worst_case_cycles")
         latency = result.get("hls_estimated_latency_ns")

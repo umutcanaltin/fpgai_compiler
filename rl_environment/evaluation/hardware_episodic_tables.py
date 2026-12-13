@@ -12,12 +12,14 @@ def _number(value):
     return type(value) in (int,float) and isfinite(value)
 
 
-def episode_tables(job, episodes, trials):
+def episode_tables(job, episodes, trials, *, allow_completed_prefix=False):
     """Return one row per episode and one per native step, preserving censoring."""
     p=job["plan"]
     n=p["original_vitis_calls_per_episode"]
     total=p["episodes"]
-    if len(episodes)!=total or len(trials)!=n*total:
+    if (type(allow_completed_prefix) is not bool or not 1<=len(episodes)<=total
+            or (not allow_completed_prefix and len(episodes)!=total)
+            or len(trials)!=n*len(episodes)):
         raise ValueError("Incomplete audited episode table cohort")
     if type(n) is not int or n<1:
         raise ValueError("Invalid native budget")
@@ -30,14 +32,16 @@ def episode_tables(job, episodes, trials):
             "reward_mode":mode,"reward_reference_ns":p["reward_reference_ns"],
             "objective":"qualified_requested_period_ns" if frequency else "qualified_hls_latency_ns",
             "message_passing":p["message_passing"],"trial_history":p["trial_history"],
-            "contract_features":p["contract_features"],"native_budget_per_episode":n}
+            "contract_features":p["contract_features"],"native_budget_per_episode":n,
+            "registered_episodes":total,"completed_episodes_in_export":len(episodes),
+            "complete_registered_job":len(episodes)==total}
     rows,steps=[],[]
     for i,e in enumerate(episodes):
         group=trials[i*n:(i+1)*n]
         task=p["schedule"][i]
         if e["episode"]!=i or e["task_id"]!=task or e["native_calls"]!=n:
             raise ValueError("Original episode schedule differs")
-        best=None; best_call=None; first=None; rewards=[]
+        best=None; best_call=None; first=None; rewards=[]; best_trial=None
         base={**prefix,"episode":i+1,"task_id":task,
               "initial_state_sha256":e["initial_state_sha256"]}
         for j,t in enumerate(group,1):
@@ -52,7 +56,7 @@ def episode_tables(job, episodes, trials):
                 raise ValueError("Invalid qualified objective")
             if q:
                 if first is None:first=j
-                if best is None or value<best:best=value;best_call=j
+                if best is None or value<best:best=value;best_call=j;best_trial=t
             rewards.append(float(r))
             steps.append({**base,"native_call_within_episode":j,
                 "cumulative_native_calls":i*n+j,"step_reward":r,
@@ -60,7 +64,10 @@ def episode_tables(job, episodes, trials):
                 "qualified_objective_ns":value,"best_observed_objective_ns":best,
                 "requested_clock_ns":t["requested_clock_ns"],
                 "qualified_latency_ns":t["qualified_latency_ns"],
-                "native_state_sha256":t["native_state_sha256"]})
+                "native_state_sha256":t["native_state_sha256"],
+                "source_action":t.get("source_action"),
+                "native_case":t.get("native_case"),
+                "rejected_source_proposals":t.get("rejected_source_proposals_before_native")})
         if not _number(e["reward_sum"]) or abs(sum(rewards)-e["reward_sum"])>1e-10:
             raise ValueError("Original episodic return differs")
         qualified=sum(t["qualified"] for t in group)
@@ -75,6 +82,9 @@ def episode_tables(job, episodes, trials):
             "qualified_calls":qualified,"qualified_fraction":qualified/n,
             "first_qualified_call":first,"first_best_observed_call":best_call,
             "best_observed_objective_ns":best,
+            "best_observed_state_sha256":best_trial["native_state_sha256"] if best_trial else None,
+            "best_observed_case":best_trial.get("native_case") if best_trial else None,
+            "best_observed_requested_clock_ns":best_trial.get("requested_clock_ns") if best_trial else None,
             "no_feasible_design_censored":first is None,
             "best_observed_requested_mhz":1000/best if frequency and best is not None else None,
             "best_qualified_latency_ns":e["best_qualified_latency_ns"],

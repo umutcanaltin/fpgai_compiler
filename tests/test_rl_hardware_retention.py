@@ -139,3 +139,12 @@ def test_recover_committed_quarantine_checks_retained_bytes(tmp_path,monkeypatch
     assert recover_retention(case)=="COMMITTED_COMPACTION_QUARANTINE_REMOVED"
     verify_retention_receipt(case,audit)
     assert not (case/PENDING).exists()
+
+
+def test_compact_replay_refuses_reintroduced_temporary_files(tmp_path):
+    case,audit=fixture(tmp_path)
+    compact_finished_case(case,audit,replay=lambda:audit)
+    p=case/PROJECT/"solution1/csim/build/model.o"
+    p.write_bytes(b"reintroduced")
+    with pytest.raises(ValueError,match="Disposable project paths"):
+        verify_retention_receipt(case,audit)

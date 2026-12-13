@@ -136,6 +136,14 @@ def verify_retention_receipt(case, audit=None):
     paths = value.get("retained_sha256")
     if not isinstance(paths, dict) or not paths:
         raise ValueError("Missing retained original hash inventory")
+    # Reject leftovers even when all retained hashes match. This catches
+    # accidental reintroduction of disposable compilation directories.
+    project = case / PROJECT
+    if project.is_symlink() or not project.is_dir():
+        raise ValueError("Missing or unsafe compact project")
+    _, remaining = _partition(project)
+    if remaining:
+        raise ValueError("Disposable project paths remain after compact retention")
     for rel, digest in paths.items():
         p = _check_path(case, _safe_rel(rel))
         if not p.is_file() or _digest(p) != digest:
@@ -170,7 +178,7 @@ def recover_retention(case):
     if plan.is_symlink() or not plan.is_file():
         raise ValueError("Missing transaction plan; preserve quarantine for manual inspection")
     relative = json.loads(plan.read_text())["removed_project_paths"]
-    if not isinstance(relative, list) or not relative or len(set(relative)) != len(relative):
+    if not isinstance(relative, list) or len(set(relative)) != len(relative):
         raise ValueError("Invalid retention transaction paths")
     for rel in relative:
         path = _safe_rel(rel)
@@ -206,7 +214,7 @@ def compact_finished_case(case, before, *, replay):
     if before.get("original_vitis_completed_successfully") is not True:
         return before
     if project.is_symlink() or not project.is_dir():
-        return before
+        raise ValueError("Completed native HLS case has no safe project for compact retention")
     invocation = case / "vitis_invocation.json"
     if invocation.is_symlink() or not invocation.is_file():
         raise ValueError("Missing original invocation for compact retention")
@@ -214,8 +222,6 @@ def compact_finished_case(case, before, *, replay):
     if native.get("tool") != "vitis_hls" or native.get("completed_successfully") is not True:
         raise ValueError("Retention requires a completed original Vitis invocation")
     keep, discard = _partition(project)
-    if not discard:
-        return before
     # Retain exact original bytes, including every adjacent RTL asset,
     # even if a future physical adapter cannot currently interpret it.
     sources = [case / n for n in ("model.cpp", "tb.cpp", "run_hls.tcl",

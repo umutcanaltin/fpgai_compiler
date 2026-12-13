@@ -55,3 +55,16 @@ def test_incomplete_or_changed_episode_refused():
     e[0]["reward_sum"]=99
     with pytest.raises(ValueError,match="return differs"):
         episode_tables(job,e,t)
+
+
+def test_completed_prefix_is_explicit_and_never_admits_partial_episode():
+    job,e,t=fixture()
+    with pytest.raises(ValueError,match="Incomplete"):
+        episode_tables(job,e[:1],t[:3])
+    rows,steps=episode_tables(job,e[:1],t[:3],allow_completed_prefix=True)
+    assert rows[0]["complete_registered_job"] is False
+    assert rows[0]["registered_episodes"]==2
+    assert rows[0]["completed_episodes_in_export"]==1
+    assert rows[0]["best_observed_state_sha256"]=="1"
+    with pytest.raises(ValueError,match="Incomplete"):
+        episode_tables(job,e[:1],t[:4],allow_completed_prefix=True)

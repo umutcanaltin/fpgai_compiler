@@ -282,7 +282,10 @@ def execute_native_case(case: str | Path, state: HardwareState, samples: np.ndar
     run_vitis(case, executable=vitis, timeout_seconds=timeout_seconds)
     audit = audit_native_case(case, state, samples)
     if retention == "compact":
-        return compact_finished_case(case, audit, replay=lambda: audit_native_case(case, state, samples, _retention_replay=True))
+        result = compact_finished_case(case, audit, replay=lambda: audit_native_case(case, state, samples, _retention_replay=True))
+        if result.get("original_vitis_completed_successfully") is True:
+            verify_retention_receipt(case, result)
+        return result
     return audit
 
 
