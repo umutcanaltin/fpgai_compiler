@@ -13,6 +13,8 @@ from .hardware_report import _csv, _treatment, _vendor_seconds
 from ..reward import FREQUENCY_REFERENCE_NS
 from ..evaluation.hardware_frequency import frequency_contract, paired_frequency_rows, summarize_frequency
 from ..evaluation.hardware_statistics import PRIMARY_CONTRASTS
+from ..evaluation.hardware_episodic_tables import episode_tables, window_tables
+from .hardware_campaign import _read_jsonl
 
 SCHEMA="fpgai-research/rl-frequency-study/v1"
 BUDGET_KEYS=("frequency_smoke_calls","frequency_full_calls","frequency_reference_hls_calls","frequency_max_vivado_calls")
@@ -149,9 +151,11 @@ def report(root,output):
         learning.append({"checkpoint_completed_training_episodes":count,
                          "training_calls_per_seed":count*calls,
                          "checkpoint_selection_permitted":False,**stats})
-    costs=[]
+    costs=[]; paper_episodes=[]; paper_steps=[]
     for job in frequency["jobs"]:
         native=fjobs[job["id"]]
+        er,sr=episode_tables(job,_read_jsonl(Path(job["root"])/"episodes.jsonl"),native)
+        paper_episodes.extend(er);paper_steps.extend(sr)
         costs.append({"job":job["id"],"seed":job["plan"]["seed"],"treatment":_treatment(job),
                       "split":job["plan"]["split"],"original_hls_calls":len(native),
                       "recorded_vendor_seconds":_vendor_seconds(native)})
@@ -164,6 +168,9 @@ def report(root,output):
         _csv(stage/"frequency_budget_summary.csv",summaries)
         _csv(stage/"frequency_validation_learning_curve.csv",learning)
         _csv(stage/"frequency_native_costs_by_job.csv",costs)
+        _csv(stage/"paper_episode_rewards.csv",paper_episodes)
+        _csv(stage/"paper_episode_anytime.csv",paper_steps)
+        _csv(stage/"paper_episode_blocks.csv",window_tables(paper_episodes))
         result={"schema":SCHEMA,"frequency_registration_sha256":_hash(Path(root)/"frequency.json"),
                 "frequency_contract":frequency_contract(),"both_full_studies_audited":True,
                 "final_budget":calls,"final_endpoints":[r for r in summaries if r["budget"]==calls],

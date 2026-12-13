@@ -15,6 +15,7 @@ from ..evaluation.hardware_pareto import frontier, compare_frontiers
 from ..evaluation.hardware_anytime import anytime_rows, summarize_anytime
 from ..evaluation.hardware_latency_decomposition import decompose_pair, summarize_decomposition
 from ..evaluation.hardware_search_efficiency import efficiency_rows, summarize_efficiency, TARGET_FACTORS
+from ..evaluation.hardware_episodic_tables import episode_tables, window_tables
 
 
 def _csv(path, rows):
@@ -368,6 +369,13 @@ def report(saved, output):
             else:
                 decomposition_summary.append({"cohort":cohort,"baseline":baseline,"candidate":candidate,"budget":budget,
                     "status":"INCOMPLETE_MATCHED_COHORT","registered_pairs":len(expected),"available_pairs":len(actual)})
+    paper_episodes, paper_steps = [], []
+    for job in saved["jobs"]:
+        if job["id"] not in runs:
+            continue
+        run = runs[job["id"]]
+        episodes, steps = episode_tables(job, run["episodes"], [t for i in sorted(run["trials_by_episode"]) for t in run["trials_by_episode"][i]])
+        paper_episodes.extend(episodes); paper_steps.extend(steps)
     costs = _cost_rows(saved, runs)
     learning_curve = _learning_curve_rows(saved, runs, tasks)
     summary = {"schema": "fpgai-research/hardware-rl-experiment-report/v1",
@@ -385,6 +393,8 @@ def report(saved, output):
                "matched_budget_summary_rows": len(curves),
                "secondary_topology_and_family_rows": len(topology_rows),
                "validation_learning_curve": learning_curve,
+               "paper_episode_rows":len(paper_episodes), "paper_episode_step_rows":len(paper_steps),
+               "paper_episode_tables_complete_study":len(runs)==len(saved["jobs"]),
                "pareto_frontier_rows": len(pareto_rows), "paired_pareto_coverage_rows": len(pareto_pairs),
                "registered_secondary_pareto": saved.get("registered_secondary_pareto"),
                "registered_contract_representation": saved.get("registered_contract_representation"),
@@ -397,6 +407,9 @@ def report(saved, output):
     output.mkdir(parents=True, exist_ok=False)
     _csv(output / "trials.csv", trial_rows)
     _csv(output / "episodes.csv", episode_rows)
+    _csv(output / "paper_episode_rewards.csv", paper_episodes)
+    _csv(output / "paper_episode_anytime.csv", paper_steps)
+    _csv(output / "paper_episode_blocks.csv", window_tables(paper_episodes))
     _csv(output / "paired_heldout.csv", pair_rows)
     _csv(output / "paired_budget_trials.csv", budget_rows)
     _csv(output / "matched_budget_curves.csv", curves)
