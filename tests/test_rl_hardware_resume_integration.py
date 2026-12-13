@@ -48,7 +48,7 @@ def _fixture_audit(case, state, samples):
     }
 
 
-@pytest.mark.parametrize("method", ["ppo", "random"])
+@pytest.mark.parametrize("method", ["actor_critic", "ppo", "random"])
 def test_split_campaign_matches_uninterrupted_cpu_fixture(tmp_path, monkeypatch, method):
     manifest = make_demo_catalog(tmp_path / "catalog", clock_ns=32.)
     tasks = tuple(t for t in campaign.read_tasks(manifest)
@@ -101,7 +101,7 @@ def test_split_campaign_matches_uninterrupted_cpu_fixture(tmp_path, monkeypatch,
                 for row in campaign._read_jsonl(root / "trials.jsonl")]
 
     assert observations(continuous) == observations(segmented)
-    if method == "ppo":
+    if method in ("actor_critic", "ppo"):
         files = [root / "training_state" / "episode_000001" / "training_tensors.npz"
                  for root in (continuous, segmented)]
         with np.load(files[0], allow_pickle=False) as a, np.load(files[1], allow_pickle=False) as b:

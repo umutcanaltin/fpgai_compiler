@@ -397,7 +397,7 @@ def test_hw05_episodic_methods_audit_before_real_policy_updates(
     from rl_environment.hardware_algorithms import create_hardware_method
     env = _env(tmp_path, "cnn_pool_dense")
     obs, _ = env.reset(seed=101)
-    for method in ("reinforce", "ppo"):
+    for method in ("actor_critic", "reinforce", "ppo"):
         model = create_hardware_method(method, seed=101, hidden=16,
                                       ppo_epochs=2)
         action, tape = model.choose(obs, training=True)
@@ -436,7 +436,7 @@ def test_hw05_episodic_methods_reject_metadata_only_and_random_is_separate(
     a = create_hardware_method("random", seed=1001)
     b = RandomHardwarePolicy(seed=1001)
     assert a.choose(obs) == b.choose(obs)
-    for method in ("reinforce", "ppo"):
+    for method in ("actor_critic", "reinforce", "ppo"):
         model = create_hardware_method(method, seed=101, hidden=16)
         _, tape = model.choose(obs, training=True)
         with pytest.raises(ValueError, match="Missing original-native"):
@@ -528,3 +528,16 @@ def test_hw05_ppo_likelihood_replays_rejected_source_only_draws(tmp_path):
     assert trainer.updates == 0
     assert env.calls == 0
     assert not env.root.exists()
+
+
+def test_episodic_actor_critic_bootstraps_detached_next_value_and_zero_terminal():
+    from types import SimpleNamespace
+    from rl_environment.agents.hardware_algorithms import HardwareEpisodicTrainer, AuditedExperience
+    trainer=HardwareEpisodicTrainer(algorithm="actor_critic",seed=101,hidden=16,gamma=.5)
+    values=[torch.tensor(v,requires_grad=True) for v in (2.,4.,8.)]
+    data=[AuditedExperience(SimpleNamespace(value=v),r,True,str(i))
+          for i,(v,r) in enumerate(zip(values,(1.,2.,3.)))]
+    targets=trainer._td_targets(data)
+    assert targets.tolist()==[3.,6.,3.]
+    assert targets.requires_grad is False
+    assert trainer.updates==0

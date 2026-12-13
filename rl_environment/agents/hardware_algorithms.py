@@ -1,7 +1,7 @@
 """Hardware GNN research algorithms over one existing audited native Gym.
 
 A genuine on-policy episodic REINFORCE-with-value-baseline, PPO-Clip and the
-existing one-step actor-critic share the exact same GNN/clock actor. No
+episode-buffered one-step TD actor-critic share the exact same GNN/clock actor. No
 surrogate reward, cached HLS measurement, or second compiler/backend.
 All observed rewards are independently re-audited against a live Gym case
 *before* they may enter any policy optimization buffer.
@@ -49,7 +49,7 @@ def _discounted_returns(experiences: list[AuditedExperience], gamma: float):
 
 
 class HardwareEpisodicTrainer(HardwareGraphTrainer):
-    """Episode-buffered REINFORCE or clipped PPO; no updates on unverified data.
+    """Episode-buffered TD actor-critic, REINFORCE or PPO; no unverified updates.
 
     The same shared model is carried across different network episodes.
     Online feedback is observed and audited each step. Parameters update
@@ -57,7 +57,7 @@ class HardwareEpisodicTrainer(HardwareGraphTrainer):
     """
     def __init__(self, *, algorithm: str, gamma: float = .95,
                  ppo_epochs: int = 3, ppo_clip: float = .2, **kwargs):
-        if algorithm not in ("reinforce", "ppo"):
+        if algorithm not in ("actor_critic", "reinforce", "ppo"):
             raise ValueError("Only the real implemented episodic algorithms are allowed")
         if type(gamma) not in (float, int) or not 0 <= gamma < 1:
             raise ValueError("Explicit finite discount must be in [0,1)")
@@ -100,6 +100,18 @@ class HardwareEpisodicTrainer(HardwareGraphTrainer):
             "gradient_updates": self.updates,
             "training_label_from_original_vitis_only": True,
         }
+
+    def _td_targets(self, experiences):
+        """One-step TD(0), bootstrapped from the next original pre-action state.
+
+        All tapes use the same frozen episode policy. The final transition
+        terminates the finite native-call budget, so its bootstrap is zero.
+        Targets are detached; no gradient flows through the next-state value.
+        """
+        values = torch.stack([item.tape.value.detach() for item in experiences])
+        rewards = torch.tensor([item.reward for item in experiences], dtype=torch.float32)
+        next_values = torch.cat((values[1:], torch.zeros_like(values[:1])))
+        return rewards + self.gamma * next_values
 
     def _objective(self, experiences, returns):
         logprobs = torch.stack([v.tape.log_probability for v in experiences])
@@ -201,6 +213,7 @@ class HardwareEpisodicTrainer(HardwareGraphTrainer):
             raise ValueError("Cannot train an episodic policy without audited native steps")
         episodes = self.pending
         returns = _discounted_returns(episodes, self.gamma)
+        targets = self._td_targets(episodes) if self.algorithm == "actor_critic" else returns
         # PPO uses clipped *on-policy* ratios and fresh graph re-evaluation
         # on each epoch, not multiple backward passes through stale tape graphs.
         repeats = self.ppo_epochs if self.algorithm == "ppo" else 1
@@ -208,7 +221,7 @@ class HardwareEpisodicTrainer(HardwareGraphTrainer):
         for epoch in range(repeats):
             parts = (self._ppo_objective(episodes, returns)
                      if self.algorithm == "ppo"
-                     else self._objective(episodes, returns))
+                     else self._objective(episodes, targets))
             actor, critic, entropy, feasibility, clipped = parts
             loss = actor + critic + entropy + .2 * feasibility
             if not bool(torch.isfinite(loss)):
@@ -241,6 +254,7 @@ class HardwareEpisodicTrainer(HardwareGraphTrainer):
             "qualified_steps": sum(v.qualified for v in episodes),
             "observed_return": sum(v.reward for v in episodes),
             "discounted_first_return": float(returns[0]),
+            "target_kind": "one_step_td_zero_terminal_bootstrap" if self.algorithm == "actor_critic" else "discounted_monte_carlo_return",
             "gradient_epochs": epochs,
             "total_optimizer_updates": self.updates,
             "original_native_calls_by_optimizer": 0,
@@ -486,7 +500,7 @@ def create_hardware_method(method: str, *, seed: int = 101,
         message_passing=message_passing, use_trial_history=use_trial_history,
         use_contract_features=use_contract_features,
     )
-    if method in ("actor_critic", "untrained_gnn"):
+    if method == "untrained_gnn":
         return HardwareGraphTrainer(**common)
     return HardwareEpisodicTrainer(
         algorithm=method, ppo_epochs=ppo_epochs, ppo_clip=ppo_clip,

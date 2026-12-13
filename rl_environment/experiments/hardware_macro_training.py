@@ -151,7 +151,10 @@ def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=
         variant=job.get("representation_variant","full")
         agent=_agent(source_job,job["seed"],variant);initial=_policy_digest(agent)
         meta=_canonical({"schema":SCHEMA,"plan_sha256":_digest(saved),"job":job,"runtime":_runtime_identity(),
-                        "initial_policy_sha256":initial,"exact_optimizer_replay_on_resume":True})
+                        "initial_policy_sha256":initial,"exact_optimizer_replay_on_resume":True,
+                        "reward_mode":saved["options"]["reward_mode"],
+                        "reward_reference_ns":saved["options"]["reward_reference_ns"],
+                        "policy_update_schedule":"complete_terminal_reward_episode_only"})
         if authorize is None or resume:
             if _json(dest/"job.json")!=meta:raise ValueError("Original macro job metadata changed")
             start=_prefix(dest,total)
@@ -177,8 +180,12 @@ def _process(saved,tasks,job,source_job,dest,acceptance,*,authorize=None,resume=
             if not resume:
                 dest.mkdir(parents=True,exist_ok=False);_write_json_new(dest/"job.json",meta)
             for i in range(start,stop):
-                _episode(saved,job,i,by_task[job["schedule"][i]],agent,dest/f"episode_{i:06d}",acceptance,run=True)
-                print(json.dumps({"macro_training_job":job["id"],"completed":i+1,"total":total}),flush=True,file=__import__("sys").stderr)
+                row=_episode(saved,job,i,by_task[job["schedule"][i]],agent,dest/f"episode_{i:06d}",acceptance,run=True)
+                print(json.dumps({"event":"macro_training_episode","macro_training_job":job["id"],
+                    "seed":job["seed"],"task_id":row["task_id"],"completed":i+1,"total":total,
+                    "reward_mode":meta["reward_mode"],"reward_reference_ns":meta["reward_reference_ns"],
+                    "episode_return":row["reward"],"qualified":row["native_audit"]["qualified"],
+                    "gradient_receipt":row["gradient"]},allow_nan=False),flush=True,file=__import__("sys").stderr)
         if stop<total:
             return {"status":"PAUSED_AT_COMPLETED_EPISODE_BOUNDARY","job":job["id"],"completed":stop,"remaining":total-stop}
         checkpoint=dest/"checkpoint";provenance=_checkpoint_provenance(saved,tasks,job,source_job,initial)

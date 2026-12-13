@@ -263,6 +263,7 @@ def campaign_plan(*, tasks, split, method, episodes, calls_per_episode,
         **reward,
         "schema": CAMPAIGN_SCHEMA,
         "method": method,
+        "policy_update_schedule": ("frozen_or_classical" if evaluation or method in NO_CHECKPOINT_METHODS else "complete_audited_episode_only"),
         "baseline_adapts_within_episode": method in BASELINE_METHODS and method != "random",
         "untrained_gnn_control": method == "untrained_gnn",
         "split": split,
@@ -963,16 +964,9 @@ def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
             if admitted.state_sha256 != info["state_sha256"]:
                 raise RuntimeError("Preflight source state and original HLS receipt disagree")
             if train:
-                if isinstance(agent, HardwareEpisodicTrainer):
-                    gradient_receipt = agent.observe(
-                        tape, reward, info=info, env=environment
-                    )
-                else:
-                    gradient_receipt = agent.update(
-                        tape, reward, info=info, env=environment,
-                        next_obs=observation if not (terminated or truncated) else None,
-                        terminated=bool(terminated or truncated),
-                    )
+                if not isinstance(agent, HardwareEpisodicTrainer):
+                    raise RuntimeError("Trainable campaign policy must buffer complete audited episodes")
+                gradient_receipt = agent.observe(tape, reward, info=info, env=environment)
             else:
                 gradient_receipt = None
                 if isinstance(agent, AdaptiveHardwareSearch):
@@ -986,6 +980,16 @@ def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
             rewards.append(reward)
             qualified_calls += int(info["qualified"])
             best = info["best_hls_estimated_latency_ns"]
+            if train:
+                print(json.dumps({"event":"training_step", "job":str(root),
+                    "method":plan["method"], "seed":plan["seed"], "task_id":task.id,
+                    "episode":i+1, "step":step+1, "native_calls":total_calls,
+                    "reward_mode":metadata["reward_mode"],
+                    "reward_reference_ns":metadata["reward_reference_ns"],
+                    "reward":reward, "episode_return_so_far":sum(rewards),
+                    "qualified":info["qualified"], "best_qualified_latency_ns":best,
+                    "requested_clock_ns":action[1], "optimizer_updates":agent.updates},
+                    sort_keys=True,allow_nan=False),file=sys.stderr,flush=True)
             if terminated or truncated:
                 if step != plan["original_vitis_calls_per_episode"] - 1:
                     raise RuntimeError(
@@ -1065,7 +1069,11 @@ def _run_campaign_locked(*, tasks, plan, output_root, authorized_calls,
             "task_id": task.id, "native_calls": total_calls,
             "best_qualified_latency_ns": best,
             "qualified_calls_so_far": qualified_calls,
-        }, sort_keys=True), flush=True)
+            "method":plan["method"], "seed":plan["seed"], "split":plan["split"],
+            "reward_mode":metadata["reward_mode"], "reward_reference_ns":metadata["reward_reference_ns"],
+            "episode_return":float(sum(rewards)),
+            "gradient_receipt":gradient_receipt if train else None,
+        }, sort_keys=True,allow_nan=False), flush=True)
     result = {
         "schema": CAMPAIGN_SCHEMA,
         "status": "COMPLETE_PENDING_INDEPENDENT_CAMPAIGN_AUDIT",
@@ -1218,15 +1226,6 @@ def _audit_campaign_impl(*, root: str | Path, tasks, allow_incomplete: bool = Fa
         if not trained:
             if gradient is not None:
                 raise ValueError("Frozen evaluation/classical control contains a gradient receipt")
-        elif metadata["method"] == "actor_critic":
-            if (not isinstance(gradient, dict)
-                    or gradient.get("schema") != "fpgai-research/rl-hardware-online-gradient/v1"
-                    or gradient.get("shared_policy_updates") != ordinal + 1
-                    or gradient.get("original_audit_state_sha256") != t["native_state_sha256"]
-                    or gradient.get("original_native_calls") != t["step"] + 1
-                    or gradient.get("qualified") is not t["qualified"]
-                    or gradient.get("reward") != t["reward"]):
-                raise ValueError("Original actor-critic update receipt disagrees")
         else:
             epochs = metadata["ppo_epochs"] if metadata["method"] == "ppo" else 1
             if (not isinstance(gradient, dict)
@@ -1364,18 +1363,18 @@ def _audit_campaign_impl(*, root: str | Path, tasks, allow_incomplete: bool = Fa
                 )) > 1e-10):
             raise ValueError("Original episode reward/censoring summary was altered")
         if trained:
-            updates_per_episode = (calls_per_episode if metadata["method"] == "actor_critic"
-                                   else metadata["ppo_epochs"] if metadata["method"] == "ppo" else 1)
+            updates_per_episode = metadata["ppo_epochs"] if metadata["method"] == "ppo" else 1
             expected_updates = (i+1) * updates_per_episode
             receipt = record.get("gradient_receipt")
-            if metadata["method"] == "actor_critic":
-                if receipt is not None:
-                    raise ValueError("Actor-critic must use per-trial gradient receipts")
-            elif (not isinstance(receipt, dict)
+            if (not isinstance(receipt, dict)
                     or receipt.get("schema") != "fpgai-research/hardware-rl-episodic-gradient/v1"
                     or receipt.get("algorithm") != metadata["method"]
                     or receipt.get("audited_steps") != calls_per_episode
                     or receipt.get("qualified_steps") != record["qualified_calls"]
+                    or receipt.get("target_kind") != ("one_step_td_zero_terminal_bootstrap" if metadata["method"] == "actor_critic" else "discounted_monte_carlo_return")
+                    or type(receipt.get("observed_return")) not in (int,float)
+                    or not isfinite(receipt["observed_return"])
+                    or abs(receipt["observed_return"]-record["reward_sum"])>1e-10
                     or receipt.get("source_state_sha256") != [t["native_state_sha256"] for t in group]
                     or receipt.get("total_optimizer_updates") != expected_updates
                     or len(receipt.get("gradient_epochs", ())) != updates_per_episode):
