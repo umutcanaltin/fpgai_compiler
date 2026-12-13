@@ -119,3 +119,17 @@ New native cases retain original source, invocation receipts, logs, synthesis re
 
 
 If a fresh compact-retention run is interrupted during cleanup, stop the original process before inspecting it. The standalone `python -m rl_environment.infrastructure.hardware_retention --case EXACT_CASE_DIRECTORY --recover` explicitly restores uncommitted quarantined paths, or verifies a committed receipt and finishes quarantine removal. It never authorizes Vitis or restarts an episode. Campaign-level recovery remains subject to existing immutable completed-episode rules. Later independent audits verify compact-retention hashes and the original audit digest.
+
+
+### Live episodic learning diagnostics
+
+All trainable main campaign policies update only after complete audited episodes. Actor-critic uses one-step detached TD targets, REINFORCE and PPO use discounted Monte Carlo returns; macro PPO and family transfer use one native terminal reward for a source trajectory. Per-step rewards and episode returns are already persisted in trials.jsonl and episodes.jsonl (macro: episode_*/trial.json). Step progress and reward contracts are printed into the original stage logs. Do not equate loss with reward or combine different objectives/seeds.
+
+Run the read-only monitor in a second terminal from the repository:
+
+```bash
+python -m rl_environment.experiments.hardware_training_monitor \
+  --root "$ROOT" --output "$HOME/fpgai-rl-dashboard" --watch 15
+```
+
+Open the output index.html in your browser. The dashboard automatically follows the most recently active training job, or replace --root with --job EXACT_TRAINING_JOB_ROOT to pin a specific job. CSV outputs are derived and refreshed; the immutable journals are the source of truth. Ctrl+C stops only the monitor. Incomplete episodes show step rewards, not completed episode returns. Timing axes use original invocation timestamps/durations when available. It is not independent hardware qualification and never launches native tools. Use fresh source-pinned campaign registration for the changed actor-critic update semantics; do not rerun or overwrite previous cases.
